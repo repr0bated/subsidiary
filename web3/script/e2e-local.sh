@@ -85,13 +85,15 @@ if bash "$here/script/verify-hire.sh" --rpc "$rpc" --hire "$hire" --id "$id" --t
 # A record that starts on the public chain: build it (shown, redacted and withheld fields), publish
 # it, verify bundle, proofs and entry against the contract, then a changed bundle must fail.
 record="$(sed -n 's/^RECORD_ADDRESS=//p' "$tmp/state/demo.env")"
-ui="$here/../ui"
-rec() { ( cd "$ui" && node --experimental-strip-types --no-warnings=ExperimentalWarning --import ./scripts/ts-resolve.mjs scripts/record.ts "$@" ); }
+# The hash-chain side is odbus-verified's op-public-record (see record-lib.sh).
+rec() { "${OP_PUBLIC_RECORD:-op-public-record}" "$@"; }
 cat > "$tmp/record.json" <<'JSON'
 {"status":"delivered","hire":1,"client":"e2e client name","design":{"patent":"pending"}}
 JSON
 echo '{"status":"none","hire":"none","client":"private"}' > "$tmp/classes.json"
-if rec build --record "$tmp/record.json" --classes "$tmp/classes.json" --bundle "$tmp/bundle.json" --entry "$tmp/entry.json" >/dev/null 2>&1 \
+if ! command -v "${OP_PUBLIC_RECORD:-op-public-record}" >/dev/null; then
+  bad record "op-public-record not found (odbus-verified: cargo build -p op-state-store --bin op-public-record), or set OP_PUBLIC_RECORD"
+elif rec build --record "$tmp/record.json" --classes "$tmp/classes.json" --bundle "$tmp/bundle.json" --entry "$tmp/entry.json" >/dev/null 2>&1 \
   && RECORD_ADDRESS=$record PUBLISH_KEY=$provider bash "$here/script/publish-record.sh" --rpc "$rpc" --bundle "$tmp/bundle.json" --out "$tmp/public.json" >/dev/null; then
   pass record "record $(jq -r .recordId "$tmp/public.json") published, root $(jq -r .root "$tmp/public.json")"
   if RECORD_ADDRESS=$record bash "$here/script/verify-record.sh" --rpc "$rpc" --record-id "$(jq -r .recordId "$tmp/public.json")" \

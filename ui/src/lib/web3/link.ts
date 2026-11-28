@@ -1,6 +1,4 @@
 import type { Hex } from './client';
-import type { RecordEntry } from './disclosure';
-import { keccak256 } from './keccak';
 import { canonicalJson } from './terms';
 
 /**
@@ -15,6 +13,10 @@ import { canonicalJson } from './terms';
  * The bubble opens at the public block's time (the record starts on the public chain) and closes
  * `seconds` later; the hash-chain event must fall inside it. `skew` allows the host clock to run
  * a little behind the block's clock. A link outside its bubble is not a link.
+ *
+ * Links are built, and checked against the private entry, in Rust in odbus-verified
+ * (crates/op-state-store/src/public_link.rs, `op-public-record link` and `check-link`). This module
+ * checks only what anyone can see: the bubble, the vector id, and the public ids against the chain.
  *
  * The vector id is not looked up: it is derived, exactly as op-cognitive's `ledger_point_id`
  * does (odbus-verified crates/op-cognitive/src/chain_vectors.rs): UUIDv5 in the fixed namespace
@@ -80,47 +82,20 @@ export function ledgerPointId(eventHash: string): Promise<string> {
   return uuidV5(LEDGER_POINT_NAMESPACE, `ledger:${eventHash}`);
 }
 
-export function entryHash(entry: RecordEntry): Hex {
-  return keccak256(canonicalJson(entry));
-}
-
 export function eventSeconds(event: ChainEvent): number {
   const ms = Date.parse(event.timestamp);
   if (Number.isNaN(ms)) throw new Error(`event ${event.event_id} has no readable timestamp`);
   return Math.floor(ms / 1000);
 }
 
-export interface BubbleOptions {
-  seconds?: number;
-  skew?: number;
-}
-
-/** Tie the ids together. Throws if the event falls outside the bubble or the roots differ. */
-export async function buildLink(pub: PublicRef, event: ChainEvent, entry: RecordEntry, opts: BubbleOptions = {}): Promise<Link> {
-  const seconds = opts.seconds ?? DEFAULT_BUBBLE_SECONDS;
-  const skew = opts.skew ?? DEFAULT_SKEW_SECONDS;
-  if (!Number.isSafeInteger(seconds) || seconds <= 0) throw new Error('bubble seconds must be a positive integer');
-  if (!Number.isSafeInteger(skew) || skew < 0) throw new Error('skew must be a whole number of seconds');
-  const link: Link = {
-    version: LINK_VERSION,
-    bubble: { opensAt: pub.blockTime - skew, closesAt: pub.blockTime + seconds },
-    public: pub,
-    hashchain: { eventId: event.event_id, eventHash: event.event_hash, time: eventSeconds(event) },
-    vector: { ledgerPointId: await ledgerPointId(event.event_hash) },
-    entryHash: entryHash(entry)
-  };
-  const problems = await checkLink(link, { entry, event, pub });
-  if (problems.length) throw new Error(problems.join('; '));
-  return link;
-}
-
 /**
  * Check a link against what each side says now. Pass what you have: the public ref read from the
- * chain, the event read from the hash chain, the entry the event holds. Returns the problems found.
+ * chain, the event read from the hash chain. Returns the problems found. The private entry is
+ * checked on the hash-chain side (`op-public-record check-link --entry`).
  */
 export async function checkLink(
   link: Link,
-  have: { pub?: PublicRef; event?: ChainEvent; entry?: RecordEntry } = {}
+  have: { pub?: PublicRef; event?: ChainEvent } = {}
 ): Promise<string[]> {
   const problems: string[] = [];
   if (link?.version !== LINK_VERSION) return [`unknown link version ${String(link?.version)}`];
@@ -141,10 +116,6 @@ export async function checkLink(
     } else if (eventSeconds(have.event) !== hashchain.time) {
       problems.push('hash-chain event time differs');
     }
-  }
-  if (have.entry) {
-    if (entryHash(have.entry) !== link.entryHash) problems.push('entry differs from the one linked');
-    if (have.entry.root !== link.public.root) problems.push('entry root differs from the public root');
   }
   return problems;
 }

@@ -43,7 +43,7 @@ The other direction: a record starts on the public chain, for transparency, and 
 
 1. The record is split by 3tched's own field classification (`assess_fields`, `protection_floor`): `none` is shown, `private` is shown only as a salted hash, `secret` and anything unclassified stays off the public chain entirely. Intellectual property and personal information stay in our record.
 2. `EtchedRecord.publish` puts one root over every field on the public chain, with the shown fields (`web3/script/publish-record.sh`).
-3. Our record takes in the whole record with every salt, so any field, hidden ones included, can be proven against the public root later, or revealed to one party without going public (`record.ts reveal`).
+3. Our record takes in the whole record with every salt, so any field, hidden ones included, can be proven against the public root later, or revealed to one party without going public (`op-public-record reveal`, in odbus-verified, which holds the whole hash-chain side in Rust).
 4. The ids are linked in one time bubble: chain id, contract, record id, tx hash, block number and hash on the public side; event id, event hash and the event's vector id (derived from the hash, as the vectorizer does) on ours. The event must fall inside the bubble that opens at the public block's time.
 5. The next anchored head covers that event, so the public chain also holds proof that our record took it in.
 6. `web3/script/verify-record.sh` checks all of it: the public part from the chain alone, the entry and link when you hold them, the event read back through `zcall` on the mount.

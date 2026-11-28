@@ -5,7 +5,7 @@
 #
 # Needs RECORD_ADDRESS in the environment. Read only: sends nothing.
 #   public   the record exists; the bundle's keccak256 is the one the contract kept; its root is the record's
-#   proofs   every shown or redacted field proves into the root (record.ts), and every shown field
+#   proofs   every shown or redacted field proves into the root (op-public-record), and every shown field
 #            also proves through the contract's own leafHash and verifyLeaf, so both encodings agree
 #   entry    with --entry (the hash chain's private side): every field, withheld ones included,
 #            rebuilds the root, and the bundle shows exactly what the entry allows
@@ -16,7 +16,6 @@
 set -euo pipefail
 export PATH="$HOME/.foundry/bin:$HOME/.local/bin:$PATH"
 here="$(cd "$(dirname "$0")/.." && pwd)"
-ui="$here/../ui"
 rpc="${RPC_URL:-http://127.0.0.1:8545}" id="" bundle="" entry="" link=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -29,11 +28,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$id" ] && [ -n "$bundle" ] || { sed -n 2,16p "$0" >&2; exit 64; }
-for c in jq cast node; do command -v "$c" >/dev/null || { echo "$c is required" >&2; exit 69; }; done
+for c in jq cast; do command -v "$c" >/dev/null || { echo "$c is required" >&2; exit 69; }; done
 : "${RECORD_ADDRESS:?set RECORD_ADDRESS}"
 # shellcheck source=record-lib.sh
 . "$here/script/record-lib.sh"
-record() { ( cd "$ui" && node --experimental-strip-types --no-warnings=ExperimentalWarning --import ./scripts/ts-resolve.mjs scripts/record.ts "$@" ); }
+have_record || { echo "op-public-record is required (odbus-verified: cargo build -p op-state-store --bin op-public-record), or set OP_PUBLIC_RECORD" >&2; exit 69; }
 abspath() { [ -z "$1" ] || echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 bundle="$(abspath "$bundle")"; entry="$(abspath "$entry")"; link="$(abspath "$link")"
 fail=0
@@ -48,7 +47,7 @@ root="$(sed -n 1p <<<"$f")"; kept="$(sed -n 2p <<<"$f")"
 if record verify --bundle "$bundle" ${entry:+--entry "$entry"} >/dev/null 2>&1; then
   pass proofs "all fields prove into the root${entry:+; entry rebuilds it and matches the bundle}"
 else
-  record verify --bundle "$bundle" ${entry:+--entry "$entry"} 2>&1 | sed 's/^/      /'; bad proofs "record.ts verify"
+  record verify --bundle "$bundle" ${entry:+--entry "$entry"} 2>&1 | sed 's/^/      /'; bad proofs "op-public-record verify"
 fi
 while read -r fld; do
   path="$(jq -r .path <<<"$fld")"
@@ -75,7 +74,7 @@ if [ -n "$link" ]; then
     pass link "event $(jq -r .hashchain.eventId "$link"), vector $(jq -r .vector.ledgerPointId "$link"), inside the bubble"
   else
     record check-link --link "$link" --public "$tmp/public.json" "${ev[@]}" ${entry:+--entry "$entry"} 2>&1 | sed 's/^/      /'
-    bad link "record.ts check-link"
+    bad link "op-public-record check-link"
   fi
 fi
 exit $fail

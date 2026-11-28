@@ -4,11 +4,11 @@
 #
 #   publish-record.sh --bundle B.json [--rpc URL] [--out P.json]
 #
-# B.json comes from `npm --prefix ui run record -- build`, byte for byte (its keccak256 is what the
+# B.json comes from `op-public-record build` (odbus-verified), byte for byte (its keccak256 is what the
 # contract keeps). Needs RECORD_ADDRESS and PUBLISH_KEY in the environment; the key is read by
 # PublishRecord.s.sol and is never on a command line. A root that is already published is not
 # sent again. Prints the public ref JSON (and writes it to --out): the input of
-# `record.ts link --public`, which ties it to the hash-chain event that takes the entry in.
+# `op-public-record link --public`, which ties it to the hash-chain event that takes the entry in.
 set -euo pipefail
 export PATH="$HOME/.foundry/bin:$HOME/.local/bin:$PATH"
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,7 +30,7 @@ for c in jq cast forge od; do command -v "$c" >/dev/null || { echo "$c is requir
 [ "$(jq -r .version "$bundle")" = "subsidiary.record/1" ] || { echo "not a record bundle: $bundle" >&2; exit 65; }
 root="$(jq -r .root "$bundle")"
 [[ "$root" =~ ^0x[0-9a-f]{64}$ ]] || { echo "bundle root is not bytes32" >&2; exit 65; }
-[ "$(jq -S -c . "$bundle" | tr -d '\n')" = "$(cat "$bundle")" ] || { echo "bundle is not canonical JSON; use the file record.ts wrote" >&2; exit 65; }
+[ "$(jq -S -c . "$bundle" | tr -d '\n')" = "$(cat "$bundle")" ] || { echo "bundle is not canonical JSON; use the file op-public-record wrote" >&2; exit 65; }
 hex="0x$(od -An -v -tx1 "$bundle" | tr -d ' \n')"
 
 ( cd "$here" && ROOT="$root" BUNDLE="$hex" forge script script/PublishRecord.s.sol --rpc-url "$rpc" --broadcast 2>&1 \

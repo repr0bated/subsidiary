@@ -1,5 +1,11 @@
 # Shared by publish-record.sh and verify-record.sh. Sourced, not run.
-# public_ref ADDRESS ID RPC  ->  the public ref JSON that `record.ts link --public` takes:
+# record ARGS...  ->  odbus-verified's op-public-record (crates/op-state-store), the hash-chain side.
+#   Build it there with `cargo build -p op-state-store --bin op-public-record`; OP_PUBLIC_RECORD
+#   names the binary when it is not on PATH. Same commands as before: build, verify, reveal, link,
+#   check-link.
+record() { "${OP_PUBLIC_RECORD:-op-public-record}" "$@"; }
+have_record() { command -v "${OP_PUBLIC_RECORD:-op-public-record}" >/dev/null; }
+# public_ref ADDRESS ID RPC  ->  the public ref JSON that `op-public-record link --public` takes:
 #   chainId, contract, recordId, root, txHash, blockNumber, blockHash, blockTime
 # Read only: getRecord for the root and block, the Published log in that block for the tx, and the
 # block for its hash and time.
