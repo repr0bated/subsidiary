@@ -14,9 +14,10 @@
     configured: boolean;
     enabled: boolean;
     available_models?: number;
+    error?: string | null;
   };
   type NativeProfile = { reference: string; model: string; oauth: boolean; selectable: boolean };
-  type Choice = { id: string; name: string; profile?: NativeProfile; catalogSize: number };
+  type Choice = { id: string; name: string; profile?: NativeProfile; unavailable?: string };
   type Project = { project_id: string; title: string; status: string };
   const modes = $derived(modesFor(subsidiary));
   let allowedModes = $state<ChatMode[]>([]);
@@ -64,8 +65,13 @@
           item.oauth === (entry.credential === 'oauth') && item.model && item.model !== '<unset>'
         );
         const catalogSize = entry.available_models ?? 0;
-        if (!profile && !catalogSize && entry.credential !== 'oauth') return [];
-        return [{ id: entry.provider_id, name: entry.name ?? entry.provider_id, profile, catalogSize }];
+        const providerHttpError = entry.error?.match(/^HTTP (\d{3})$/)?.[1];
+        if (!profile && !catalogSize && !providerHttpError && entry.credential !== 'oauth') return [];
+        const unavailable = profile ? undefined
+          : entry.credential === 'oauth' ? 'No selectable OAuth profile.'
+          : providerHttpError ? `The provider returned HTTP ${providerHttpError} during model discovery.`
+          : `${catalogSize} catalogued models. No selectable threetched profile.`;
+        return [{ id: entry.provider_id, name: entry.name ?? entry.provider_id, profile, unavailable }];
       });
       if (choices.length === 0) note = 'No provider has a selectable model configured.';
     } catch (e) {
@@ -141,7 +147,7 @@
     {#if modeNote}<p class="note" role="status">{modeNote}</p>{/if}
   </fieldset>
   <fieldset class="group">
-    <legend class="display">Model</legend>
+    <legend class="display">Ordinary chat model</legend>
     <label>Provider
       <select bind:value={provider} disabled={!session || choices.length === 0} onchange={() => (model = '')}>
         <option value="" disabled>Choose a provider</option>
@@ -154,8 +160,8 @@
         {#if choice?.profile}<option value={choice.profile.model}>{choice.profile.model}</option>{/if}
       </select>
     </label>
-    {#if choice && !choice.profile}
-      <p class="note" role="status">{choice.catalogSize ? `${choice.catalogSize} catalogued models. No selectable threetched profile.` : 'No selectable OAuth profile.'}</p>
+    {#if choice?.unavailable}
+      <p class="note" role="status">{choice.unavailable}</p>
     {/if}
     <button type="button" class="set display" disabled={!session || !provider || !model} onclick={pickModel}>Set model</button>
   </fieldset>
