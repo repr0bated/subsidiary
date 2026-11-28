@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Session, isRetryable } from './session';
 import type { Door, Receipt } from '../door/types';
 import type { Frame } from '../state/reducer';
@@ -56,8 +56,15 @@ describe('session', () => {
   it('waits through sealed private reads without a public feed frame', async () => {
     const { door, calls } = fakeDoor(1);
     const s = new Session(door, async function* () {});
-    await s.waitForCommit('rt-1');
-    expect(calls).toEqual(['chat_response.get_turn_response', 'chat_response.get_turn_response']);
+    vi.useFakeTimers();
+    try {
+      const reply = s.waitForCommit('rt-1');
+      await vi.advanceTimersByTimeAsync(4_000);
+      await reply;
+      expect(calls).toEqual(['chat_response.get_turn_response', 'chat_response.get_turn_response']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('retries only transport unavailability or an expired proof', () => {
