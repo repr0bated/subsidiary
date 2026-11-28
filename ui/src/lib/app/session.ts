@@ -8,7 +8,7 @@ import type { Door, Receipt } from '../door/types';
  *   catalog_hash; schema arrives in the Subscribe stream, so nothing waits for `fuse.get_catalog`;
  * - state from the Subscribe stream into one reducer; data_loss, disconnect or a catalog
  *   change resets it and hydrates again;
- * - a chat turn's commit is awaited by re-reading the turn only when a chat_response frame arrives.
+ * - private chat replies use the backend's bounded FUSE commit wait.
  */
 
 export type Subscribe = (pluginIds: string[], signal?: AbortSignal) => AsyncIterable<Frame>;
@@ -51,7 +51,6 @@ export class Session {
   status: SessionStatus = 'disconnected';
   private reducer = new FeedReducer();
   private listeners = new Set<(s: FeedState) => void>();
-  private chatWaiters = new Set<() => void>();
 
   constructor(
     private door: Door,
@@ -91,7 +90,6 @@ export class Session {
           if (signal?.aborted) break;
           this.status = 'live';
           const s = this.reducer.apply(f);
-          if (f.plugin_id === 'chat_response' && f.kind !== 'heartbeat') for (const w of [...this.chatWaiters]) w();
           for (const l of this.listeners) l(s);
           if (f.catalog_hash && !this.catalogHash) this.catalogHash = f.catalog_hash;
           else if (f.catalog_hash && f.catalog_hash !== this.catalogHash) {
@@ -111,39 +109,20 @@ export class Session {
     if (this.status !== 'error') this.status = 'stopped';
   }
 
-  /** Resolves when the response turn is committed. Driven by chat_response frames, never a timer. */
+  /** Wait on private response commits through the mounted backend. */
   waitForCommit = async (responseTurnId: string, signal?: AbortSignal): Promise<void> => {
-    const committed = async () => {
-      const turn = inner(await this.call('chat_response', 'get_turn_response', { turn_id: responseTurnId })).turn as
-        | { content?: unknown }
-        | null
-        | undefined;
-      return !!turn?.content;
-    };
-    if (await committed()) return;
-    await new Promise<void>((resolve, reject) => {
-      let busy = false;
-      const wake = async () => {
-        if (busy) return;
-        busy = true;
-        try {
-          if (await committed()) {
-            this.chatWaiters.delete(wake);
-            resolve();
-          }
-        } catch (e) {
-          this.chatWaiters.delete(wake);
-          reject(e);
-        } finally {
-          busy = false;
-        }
-      };
-      this.chatWaiters.add(wake);
-      signal?.addEventListener('abort', () => {
-        this.chatWaiters.delete(wake);
-        reject(new DOMException('aborted', 'AbortError'));
+    for (let window = 0; window < 3; window += 1) {
+      signal?.throwIfAborted();
+      const receipt = await this.call('chat_response', 'get_turn_response', {
+        turn_id: responseTurnId,
+        wait_for_commit: true
       });
-    });
+      signal?.throwIfAborted();
+      if (receipt.success === false) throw new Error('Could not confirm the committed reply');
+      const turn = inner(receipt).turn as { content?: unknown } | null | undefined;
+      if (turn?.content) return;
+    }
+    throw new Error('No reply was committed before the wait ended');
   };
 
   // ---- conversation ----

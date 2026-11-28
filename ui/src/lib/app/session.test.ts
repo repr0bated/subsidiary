@@ -53,29 +53,11 @@ describe('session', () => {
     expect(s.status).toBe('stopped');
   });
 
-  it('waits for a commit only on chat_response frames, with no timer', async () => {
+  it('waits through sealed private reads without a public feed frame', async () => {
     const { door, calls } = fakeDoor(1);
-    let push: ((f: Frame) => void) | undefined;
-    const frames: Frame[] = [];
-    const s = new Session(door, async function* () {
-      for (;;) {
-        const f = await new Promise<Frame>((r) => (push = r));
-        frames.push(f);
-        yield f;
-      }
-    });
-    const ac = new AbortController();
-    void s.run(ac.signal);
-    await new Promise((r) => setTimeout(r, 5));
-    const waiting = s.waitForCommit('rt-1');
-    await new Promise((r) => setTimeout(r, 5));
-    const readsBefore = calls.filter((c) => c.endsWith('get_turn_response')).length;
-    push!(frame('incus', 3n)); // unrelated plugin: no re-read
-    await new Promise((r) => setTimeout(r, 5));
-    expect(calls.filter((c) => c.endsWith('get_turn_response')).length).toBe(readsBefore);
-    push!(frame('chat_response', 4n)); // chat_response frame: re-read, committed now
-    await waiting;
-    ac.abort();
+    const s = new Session(door, async function* () {});
+    await s.waitForCommit('rt-1');
+    expect(calls).toEqual(['chat_response.get_turn_response', 'chat_response.get_turn_response']);
   });
 
   it('retries only transport unavailability or an expired proof', () => {

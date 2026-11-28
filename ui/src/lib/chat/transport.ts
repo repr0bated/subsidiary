@@ -5,7 +5,7 @@ import type { Receipt } from '../door/types';
 /**
  * AI SDK transport over the door (design §5). A turn is one `chat_response.submit_turn` call as
  * the human; the answer is the committed turn read back with `get_turn_response`. Waiting for the
- * commit is injected (`waitForCommit`), driven by the StateSync feed, so this never polls.
+ * commit is injected (`waitForCommit`) and handled by the private FUSE reply reader.
  */
 
 type Call = (plugin: string, method: string, args?: unknown) => Promise<Receipt>;
@@ -93,7 +93,12 @@ export function doorChatTransport(opts: TransportOptions): ChatTransport<UIMessa
       }
       const responseTurnId = String(submitted.response_turn_id ?? '');
       if (!responseTurnId) throw new Error('submit_turn returned no response_turn_id');
-      await opts.waitForCommit(responseTurnId, abortSignal);
+      try {
+        await opts.waitForCommit(responseTurnId, abortSignal);
+      } catch (error) {
+        if (abortSignal?.aborted) throw error;
+        throw new ChatDeliveryUnconfirmed('Your message was saved. No reply was confirmed before the wait ended.');
+      }
       const read = resultOf(await opts.call('chat_response', 'get_turn_response', { turn_id: responseTurnId }));
       const turn = read.turn as { content?: ResponseContent; response_id?: string } | null | undefined;
       if (!turn?.content) throw new Error('response turn not committed');
