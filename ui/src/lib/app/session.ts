@@ -150,10 +150,10 @@ export class Session {
   }
   // ---- model and mode (requirement 4) ----
   listProviders() {
-    return this.call('chat_router', 'ListProviders', {});
+    return this.call('model_registry', 'list_providers', {});
   }
-  listModels(provider?: string) {
-    return this.call('chat_router', 'ListModels', provider ? { provider } : {});
+  listNativeProfiles() {
+    return this.call('model_registry', 'native_list_providers', {});
   }
   setSelection(provider_id: string, model_id: string) {
     return this.call('chat_router', 'SetSelection', { provider_id, model_id });

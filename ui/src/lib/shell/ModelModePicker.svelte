@@ -2,26 +2,35 @@
   import { modeLabel, modesFor, type ChatMode } from './modes';
   import type { Session } from '../app/session';
   import type { Receipt } from '../door/types';
-  // Options come from granted reads (chat_router.ListProviders / ListModels, project.get_context).
+  // The registry supplies credential classes and exact selectable runtime profiles.
   // A pick is one call: chat_router.SetSelection or project.select_context (requirement 4).
   // Nothing is retried: a failed pick shows its outcome and the user picks again.
   let { session = null, subsidiary = true }: { session?: Session | null; subsidiary?: boolean } = $props();
-  type Provider = { id: string; description?: string };
-  type Route = { provider: string; model: string; available?: boolean };
+  type Provider = {
+    provider_id: string;
+    native_provider_id?: string | null;
+    name?: string | null;
+    credential?: string;
+    configured: boolean;
+    enabled: boolean;
+  };
+  type NativeProfile = { reference: string; model: string; oauth: boolean; selectable: boolean };
+  type Choice = { id: string; name: string; profile: NativeProfile };
   const modes = $derived(modesFor(subsidiary));
   let current = $state('');
-  let providers = $state<Provider[]>([]);
-  let routes = $state<Route[]>([]);
+  let choices = $state<Choice[]>([]);
   let provider = $state('');
   let model = $state('');
   let note = $state('');
-  const models = $derived(routes.filter((r) => r.provider === provider && r.available !== false));
+  const choice = $derived(choices.find((entry) => entry.id === provider));
   function unwrap(r: Receipt): Record<string, unknown> {
     const x = (r.result ?? {}) as Record<string, unknown>;
     return (x.result as Record<string, unknown>) ?? x;
   }
   function failed(r: Receipt): string {
-    return r.success === false ? (r.outcome ?? 'refused') : '';
+    if (r.success !== false) return '';
+    const error = unwrap(r).error;
+    return typeof error === 'string' && error ? error : (r.outcome ?? 'refused');
   }
   $effect(() => {
     const s = session;
@@ -30,12 +39,31 @@
   });
   async function load(s: Session) {
     try {
-      const [p, m, c] = await Promise.all([s.listProviders(), s.listModels(), s.getContext()]);
-      const bad = failed(p) || failed(m) || failed(c);
-      if (bad) note = `Could not read the options: ${bad}`;
-      providers = (unwrap(p).providers as Provider[]) ?? [];
-      routes = (unwrap(m).model_routes as Route[]) ?? [];
-      current = String(unwrap(c).mode ?? '');
+      const [definitions, inventory, context] = await Promise.allSettled([
+        s.listProviders(), s.listNativeProfiles(), s.getContext()
+      ]);
+      if (session !== s) return;
+      const read = (result: PromiseSettledResult<Receipt>) => {
+        if (result.status === 'rejected') throw result.reason;
+        const error = failed(result.value);
+        if (error) throw new Error(error);
+        return unwrap(result.value);
+      };
+      if (context.status === 'fulfilled' && !failed(context.value)) {
+        current = String(unwrap(context.value).mode ?? '');
+      }
+      const providers = (read(definitions).providers as Provider[] | undefined) ?? [];
+      const profiles = (read(inventory).providers as NativeProfile[] | undefined) ?? [];
+      choices = providers.flatMap((entry) => {
+        if (!entry.configured || !entry.enabled || entry.credential === 'off') return [];
+        const profile = profiles.find((item) =>
+          item.reference === entry.native_provider_id && item.selectable &&
+          item.oauth === (entry.credential === 'oauth') && item.model && item.model !== '<unset>'
+        );
+        return profile ? [{ id: entry.provider_id, name: entry.name ?? entry.provider_id, profile }] : [];
+      });
+      if (choices.length === 0) note = 'No provider has a selectable model configured.';
+      read(context);
     } catch (e) {
       note = `Could not read the options: ${(e as Error).message}`;
     }
@@ -52,9 +80,9 @@
     }
   }
   async function pickModel() {
-    if (!session || !provider || !model) return;
+    if (!session || !choice || model !== choice.profile.model) return;
     try {
-      const r = await session.setSelection(provider, model);
+      const r = await session.setSelection(choice.profile.reference, model);
       const bad = failed(r);
       note = bad ? `Model not changed: ${bad}` : `Model set to ${model}.`;
     } catch (e) {
@@ -75,15 +103,15 @@
   <fieldset class="group">
     <legend class="display">Model</legend>
     <label>Provider
-      <select bind:value={provider} disabled={!session || providers.length === 0} onchange={() => (model = '')}>
+      <select bind:value={provider} disabled={!session || choices.length === 0} onchange={() => (model = '')}>
         <option value="" disabled>Choose a provider</option>
-        {#each providers as p (p.id)}<option value={p.id}>{p.id}</option>{/each}
+        {#each choices as entry (entry.id)}<option value={entry.id}>{entry.name}</option>{/each}
       </select>
     </label>
     <label>Model
-      <select bind:value={model} disabled={!provider || models.length === 0}>
+      <select bind:value={model} disabled={!choice}>
         <option value="" disabled>Choose a model</option>
-        {#each models as r (r.model)}<option value={r.model}>{r.model}</option>{/each}
+        {#if choice}<option value={choice.profile.model}>{choice.profile.model}</option>{/if}
       </select>
     </label>
     <button type="button" class="set display" disabled={!session || !provider || !model} onclick={pickModel}>Set model</button>
