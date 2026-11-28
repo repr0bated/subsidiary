@@ -84,11 +84,16 @@ describe('session', () => {
     expect(isRetryable(new Error('proof expired'))).toBe(true);
   });
 
-  it('sets mode with project.select_context and model with chat_router.SetSelection', async () => {
+  it('submits only the selected values to the exchange point', async () => {
     const { door, calls } = fakeDoor(0);
-    const s = new Session(door, async function* () {});
+    const selections: unknown[] = [];
+    const s = new Session(door, async function* () {}, async (selection) => {
+      selections.push(selection);
+      return { success: true };
+    });
     await s.selectContext('accountability');
     await s.setSelection('p', 'm');
-    expect(calls).toEqual(['project.select_context', 'chat_router.SetSelection']);
+    expect(selections).toEqual([{ mode: 'accountability' }, { provider_id: 'p', model_id: 'm' }]);
+    expect(calls).toEqual([]);
   });
 });

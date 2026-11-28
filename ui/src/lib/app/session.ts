@@ -15,6 +15,24 @@ export type Subscribe = (pluginIds: string[], signal?: AbortSignal) => AsyncIter
 
 export type SessionStatus = 'disconnected' | 'connecting' | 'live' | 'stopped' | 'error';
 
+type Selection =
+  | { mode: string; project_id?: string }
+  | { provider_id: string; model_id: string };
+
+async function submitSelection(selection: Selection): Promise<Receipt> {
+  const response = await fetch('/exchange/v1', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'omit',
+    body: JSON.stringify(selection)
+  });
+  const receipt = await response.json() as Receipt;
+  if (receipt.success === undefined) {
+    throw new Error(typeof receipt.error === 'string' ? receipt.error : 'Exchange Point returned no receipt');
+  }
+  return receipt;
+}
+
 function inner(r: Receipt): Record<string, unknown> {
   const x = (r.result ?? {}) as Record<string, unknown>;
   return (x.result as Record<string, unknown>) ?? x;
@@ -37,7 +55,8 @@ export class Session {
 
   constructor(
     private door: Door,
-    private subscribeFeed: Subscribe
+    private subscribeFeed: Subscribe,
+    private exchange: (selection: Selection) => Promise<Receipt> = submitSelection
   ) {}
 
   get feeds(): FeedState {
@@ -156,12 +175,12 @@ export class Session {
     return this.call('model_registry', 'native_list_providers', {});
   }
   setSelection(provider_id: string, model_id: string) {
-    return this.call('chat_router', 'SetSelection', { provider_id, model_id });
+    return this.exchange({ provider_id, model_id });
   }
   getContext() {
     return this.call('project', 'get_context', {});
   }
   selectContext(mode: string, project_id?: string) {
-    return this.call('project', 'select_context', project_id ? { mode, project_id } : { mode });
+    return this.exchange(project_id ? { mode, project_id } : { mode });
   }
 }

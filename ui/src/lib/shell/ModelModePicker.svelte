@@ -3,7 +3,7 @@
   import type { Session } from '../app/session';
   import type { Receipt } from '../door/types';
   // The registry supplies credential classes and exact selectable runtime profiles.
-  // A pick is one call: chat_router.SetSelection or project.select_context (requirement 4).
+  // The exchange point takes one selection and returns its committed receipt.
   // Nothing is retried: a failed pick shows its outcome and the user picks again.
   let { session = null, subsidiary = true }: { session?: Session | null; subsidiary?: boolean } = $props();
   type Provider = {
