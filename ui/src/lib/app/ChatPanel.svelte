@@ -3,7 +3,7 @@
   // and are handed to the canvas; text shows in speech balloons.
   import { Chat } from '@ai-sdk/svelte';
   import { buildSpecFromParts, getTextFromParts, type Spec } from '@json-render/svelte';
-  import { doorChatTransport } from '../chat/transport';
+  import { ChatDeliveryUnconfirmed, doorChatTransport } from '../chat/transport';
   import type { Session } from './session';
 
   let { session, conversationId = '', onview, incoming = null }: { session: Session; conversationId?: string; onview: (spec: Spec) => void; incoming?: { id: number; text: string } | null } = $props();
@@ -47,7 +47,11 @@
     {/each}
   </ol>
   {#if chat.status === 'submitted' || chat.status === 'streaming'}<p class="display busy" role="status">On it!</p>{/if}
-  {#if chat.error}<p class="err" role="alert">That didn't go through. Nothing was retried.</p>{/if}
+  {#if chat.error}
+    <p class="err" role="alert">
+      {chat.error instanceof ChatDeliveryUnconfirmed ? chat.error.message : 'The chat request failed.'}
+    </p>
+  {/if}
   <form onsubmit={(e) => { e.preventDefault(); send(); }}>
     <textarea bind:value={text} rows="1" aria-label="Message" placeholder="Type your question…"
       onkeydown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}></textarea>

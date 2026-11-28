@@ -75,17 +75,22 @@ function streamOf(chunks: UIMessageChunk[]): ReadableStream<UIMessageChunk> {
   });
 }
 
+export class ChatDeliveryUnconfirmed extends Error {}
+
 export function doorChatTransport(opts: TransportOptions): ChatTransport<UIMessage> {
   return {
     async sendMessages({ messages, abortSignal }) {
       const last = messages[messages.length - 1];
-      const submitted = resultOf(
-        await opts.call('chat_response', 'submit_turn', {
-          conversation_id: await opts.conversationId(),
-          message: last ? textOf(last) : '',
-          response_mode: opts.responseMode ?? 'application'
-        })
-      );
+      const receipt = await opts.call('chat_response', 'submit_turn', {
+        conversation_id: await opts.conversationId(),
+        message: last ? textOf(last) : '',
+        response_mode: opts.responseMode ?? 'application'
+      });
+      const submitted = resultOf(receipt);
+      if (receipt.success === false &&
+          (receipt.outcome === 'outcome_unknown' || submitted.stage === 'outcome_unknown')) {
+        throw new ChatDeliveryUnconfirmed('The message may already be saved. Reply delivery could not be confirmed.');
+      }
       const responseTurnId = String(submitted.response_turn_id ?? '');
       if (!responseTurnId) throw new Error('submit_turn returned no response_turn_id');
       await opts.waitForCommit(responseTurnId, abortSignal);

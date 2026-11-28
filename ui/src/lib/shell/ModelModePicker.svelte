@@ -29,6 +29,7 @@
   let model = $state('');
   let note = $state('');
   let modeNote = $state('');
+  let modesLoading = $state(false);
   const choice = $derived(choices.find((entry) => entry.id === provider));
   function unwrap(r: Receipt): Record<string, unknown> {
     const x = (r.result ?? {}) as Record<string, unknown>;
@@ -79,28 +80,39 @@
     }
   }
   async function loadModes(s: Session, candidates: ChatMode[]) {
-    const [context, listing, ...resolved] = await Promise.allSettled([
-      s.getContext(), s.listProjects(),
-      ...candidates.filter((mode) => mode !== 'project').map((mode) => s.resolveContext(mode))
-    ]);
-    if (session !== s) return;
-    if (context.status === 'fulfilled' && !failed(context.value)) {
-      const selected = unwrap(context.value);
+    modesLoading = true;
+    modeNote = '';
+    allowedModes = [];
+    const offer = (mode: ChatMode) => {
+      if (session === s && candidates.includes(mode) && !allowedModes.includes(mode)) {
+        allowedModes = candidates.filter((candidate) => candidate === mode || allowedModes.includes(candidate));
+      }
+    };
+
+    const currentMode = s.getContext().then((receipt) => {
+      if (session !== s) return;
+      if (failed(receipt)) throw new Error('context unavailable');
+      const selected = unwrap(receipt);
       current = String(selected.mode ?? '');
       projectId = String(selected.project_id ?? '');
-    } else {
-      modeNote = 'Could not read the current chat mode.';
-    }
-    projects = listing.status === 'fulfilled' && !failed(listing.value)
-      ? ((unwrap(listing.value).projects as Project[] | undefined) ?? []).filter((project) => project.status === 'ready')
-      : [];
-    const supported = resolved.flatMap((entry) => {
-      if (entry.status !== 'fulfilled' || failed(entry.value)) return [];
-      const mode = unwrap(entry.value).mode as ChatMode;
-      return candidates.includes(mode) ? [mode] : [];
+      offer(current as ChatMode);
+    }).catch(() => {
+      if (session === s) modeNote = 'Could not read the current chat mode.';
     });
-    allowedModes = candidates.filter((mode) => mode === current ||
-      (mode === 'project' ? projects.length > 0 : supported.includes(mode)));
+    const projectOptions = s.listProjects().then((receipt) => {
+      if (session !== s || failed(receipt)) return;
+      projects = ((unwrap(receipt).projects as Project[] | undefined) ?? []).filter((project) => project.status === 'ready');
+      if (projects.length) offer('project');
+    });
+    const modeOptions = candidates.filter((mode) => mode !== 'project').map(async (mode) => {
+      const receipt = await s.resolveContext(mode);
+      if (!failed(receipt) && unwrap(receipt).mode === mode) offer(mode);
+    });
+    await Promise.allSettled([currentMode, projectOptions, ...modeOptions]);
+    if (session === s) {
+      modesLoading = false;
+      if (allowedModes.length === 0 && !modeNote) modeNote = 'No chat modes are available.';
+    }
   }
 
   async function pickMode(m: ChatMode) {
@@ -128,6 +140,7 @@
 <div class="picker">
   <fieldset class="group">
     <legend class="display">Chat mode</legend>
+    {#if modesLoading && allowedModes.length === 0}<p class="note" role="status">Loading chat modes…</p>{/if}
     {#each allowedModes as m (m)}
       <label class="mode" class:on={m === current}>
         <input type="radio" name="mode" value={m} checked={m === current} disabled={!session || (m === 'project' && !projectId)} onclick={(event) => { event.preventDefault(); void pickMode(m); }} />
