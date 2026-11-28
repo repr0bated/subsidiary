@@ -68,7 +68,8 @@ Constraints that shape everything below, from existing specs and steering:
 **User story:** As a visitor, I want to question the business about its record and check what it tells me, without knowing where those screens live.
 1. THE UI SHALL have two built-in views: On the stand (the accountability search in `ui/src/lib/accountability/`) and Public check (Requirement 6).
 2. WHEN the backend reports chat mode `accountability`, THE UI SHALL show On the stand on the canvas; WHEN the mode changes to anything else, THE UI SHALL return to the chatbot's view.
-3. THE top bar SHALL offer an "On the stand" control that selects Accountability mode through `project.select_context`; it SHALL be disabled when Not connected and pressed while the mode is `accountability`.
+   a. WHILE Public check is open, a mode change SHALL NOT close it; it SHALL only change where Public check returns: On the stand if the mode is then `accountability`, otherwise the chatbot's view.
+3. THE top bar SHALL offer an "On the stand" control that selects Accountability mode through `project.select_context`. It SHALL be disabled only when Not connected. WHILE the mode is `accountability`, it SHALL stay enabled and show as pressed (`aria-pressed="true"`), and pressing it SHALL leave Accountability mode by selecting the mode that was set before it.
 4. WHEN the user asks about an event in On the stand, THE UI SHALL open the chat dock at normal size and send the question as a turn, as `Shell.svelte` does today.
 5. WHEN a chatbot-rendered `Link` or action names `#stand` or `#check`, THE UI SHALL open that built-in view as in 4.2 and 6.1.
 6. THE UI SHALL show one view at a time on the canvas, built-in or rendered.
@@ -85,7 +86,7 @@ Constraints that shape everything below, from existing specs and steering:
 2. THE view SHALL show each check as passed, failed or not checked, with the reason; BAM! SHALL show only on a real pass (chat-canvas-ui 8.2).
 3. THE view SHALL show only what the public chain and the receipt carry; it SHALL NOT show withheld fields or capability names.
 4. WHILE the owner has not decided whether the browser may read a chain RPC (Open questions 2), THE view SHALL render as present but not runnable, and SHALL say the check runs with `web3/script/verify-receipt.sh` or `verify-record.sh`.
-5. WHEN the user leaves Public check, THE UI SHALL return to the view it came from.
+5. WHEN the user leaves Public check, THE UI SHALL return to the view it came from, as changed by any mode change while it was open (4.2a).
 
 ### Requirement 7: Publishing stays off the nav
 **User story:** As the owner, I want publishing to the public chain to need an explicit, approved step.

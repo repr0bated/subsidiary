@@ -21,7 +21,7 @@ Nothing here is written to browser storage or the URL, so a reload starts at the
 
 ### Top bar (`TopBar.svelte`)
 - Brand becomes a button: sets `view = rendered`.
-- New "On the stand" toggle beside the picker toggle: calls `session.selectContext('accountability')` (one `project.select_context` call), disabled when `session` is null, `aria-pressed` while the reported mode is `accountability`.
+- New "On the stand" toggle beside the picker toggle: calls `session.selectContext('accountability')` (one `project.select_context` call). Disabled only when `session` is null. While the reported mode is `accountability` it stays enabled with `aria-pressed="true"`, and a press selects the previous mode (kept in memory) to leave.
 
 ### Mode to view
 - `ChatCanvas.svelte` already reads the mode through the picker. Lift the reported mode (`project.get_context`) into `ChatCanvas` so a mode of `accountability` sets `view = stand` and any other mode sets `view = rendered`. The mode is read, never assumed: if `select_context` fails, the view does not change.
@@ -49,10 +49,10 @@ Nothing here is written to browser storage or the URL, so a reload starts at the
 
 ## Correctness properties
 1. One view: for any sequence of view changes, exactly one of rendered, stand or check fills the canvas. Validates 4.6.
-2. Mode drives stand: after any sequence of reported modes, `view.kind === 'stand'` exactly when the last reported mode is `accountability` and no check is open. Validates 4.2.
+2. Mode drives stand: after any sequence of reported modes, `view.kind === 'stand'` exactly when the last reported mode is `accountability` and no check is open; while a check is open, a mode change only updates `view.from`. Validates 4.2, 4.2a.
 3. Safe links only: for any `href`, `Link` renders an anchor only for `/`, `/chat`, `#stand` and `#check:<digits>`. Validates 1.3, 1.4.
 4. Recall makes no call: picking an earlier view makes zero door calls and restores the identical spec. Validates 3.4.
-5. Check returns: closing Public check restores the view it was opened from. Validates 6.5.
+5. Check returns: closing Public check restores `view.from`, which is the view it was opened from unless the mode changed while it was open. Validates 6.5.
 
 ## Testing
 - `vitest --run` with `fast-check` for properties 1 to 5, in a pure `nav/state.ts` reducer so the Svelte components stay thin.
