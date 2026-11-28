@@ -42,7 +42,7 @@ The shared browser entry remains port `8080`. The server currently occupying tha
 3. ON `:8080`, the host SHALL read only the TLS ClientHello `server_name`, with `peek` (non-consuming), bounded in size and time, and SHALL decrypt its label to the `session_id`. SNI is allowed (owner, 2026-11-27). The label carries the `session_id`, so no lookup is needed.
 4. HTTP bytes, cookies, URL paths, query strings, browser headers, source addresses and ports SHALL NOT name the identity.
 5. Nothing on the browser path SHALL perform a second login, a WireGuard peer check, a binding lookup, a search for a container, or a count of containers present.
-6. A missing, malformed, oversized, slow, ECH, or undecryptable `server_name`, or a `session_id` with no lungs connection, SHALL close the connection. There SHALL be no fallback identity.
+6. The host SHALL accept default browser ClientHellos, including ones carrying an ECH GREASE extension, when the visible `server_name` identifies a live receiver. A missing, malformed, or undecryptable visible `server_name`, an oversized or slow ClientHello, or a `session_id` with no lungs connection SHALL close the connection. There SHALL be no fallback identity.
 
 ## REQ-003: The ClientHello reaches the container untouched
 

@@ -42,7 +42,7 @@ Current and target ownership in `odbus-verified` is:
 | Area | Current source | Target responsibility |
 | --- | --- | --- |
 | UI label | `crates/op-network/src/browser_route.rs` | Encrypt `session_id` to the label (one AES-128 block, host key from `/etc/op-dbus/secrets`) and decrypt it back. Write the UI URI into the sled. |
-| SNI read | new module beside `runtime_browser_ingress.rs` | Bounded, deadline-limited `peek` of the ClientHello; extract `server_name` only; refuse malformed, oversized, slow or ECH input. |
+| SNI read | new module beside `runtime_browser_ingress.rs` | Bounded, deadline-limited `peek` of the ClientHello; extract the visible `server_name` and leave other extensions to the container TLS server. Reject malformed, oversized, or slow input. |
 | BPF custody | `crates/op-network/bpf/browser_ingress.bpf.c`, `crates/op-network/src/browser_ingress.rs` | Optional: carry the `session_id` with the socket, bounded, expiring with the connection. |
 | Lungs | `crates/op-grpc-bridge/src/runtime_lungs.rs`, `runtime_lungs_identity.rs`, `runtime_lungs_browser.rs` | The identity's own lungs connection receives its socket when the host calls `ReceiveBrowser(h)` on it (push). No waiter, no pending call, no re-check of who it is. |
 | Shared browser ingress | `crates/op-grpc-bridge/src/runtime_browser_ingress.rs` | One raw `:8080` listener. Takes the `session_id` from the decrypted SNI label and pushes the socket to it. |
@@ -173,7 +173,7 @@ No live switch, BPF, listener, or deploy mutation is part of writing this spec.
 
 Verification is layered so failures identify the boundary that broke:
 
-1. **Pure/unit:** label encrypt/decrypt round trip and forged-label refusal, ClientHello `server_name` extraction (malformed, oversized, ECH and slow input refused; fuzzed), push at-most-once semantics, fd ownership, and splice half-close/cancellation.
+1. **Pure/unit:** label encrypt/decrypt round trip and forged-label refusal, ClientHello `server_name` extraction (valid visible SNI accepted with ECH GREASE; malformed, oversized, slow, or missing SNI refused; fuzzed), push at-most-once semantics, fd ownership, and splice half-close/cancellation.
 2. **Component:** two labels plus two identities' lungs connections prove no cross-identity hand-off; the ingress proves it consumes no byte of the TCP stream.
 3. **Namespace integration:** an identity-container fixture receives a handed fd and splices it to a loopback TLS fixture at `127.0.0.1:8443`; byte comparison proves the ClientHello is unchanged.
 4. **Repository integration:** `op-network`, `op-grpc-bridge`, `op-tunnel-mux`, and affected `op-web`/runit contracts build together and old selector tests are replaced with shared-entry tests.
