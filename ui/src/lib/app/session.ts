@@ -111,7 +111,7 @@ export class Session {
 
   /** Wait on private response commits through the mounted backend. */
   waitForCommit = async (responseTurnId: string, signal?: AbortSignal): Promise<void> => {
-    const deadline = Date.now() + 60_000;
+    const deadline = Date.now() + 180_000;
     do {
       signal?.throwIfAborted();
       const receipt = await this.call('chat_response', 'get_turn_response', { turn_id: responseTurnId });
@@ -121,7 +121,7 @@ export class Session {
       if (turn?.content) return;
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
-      await new Promise<void>((resolve) => setTimeout(resolve, Math.min(4_000, remaining)));
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.min(6_000, remaining)));
     } while (Date.now() < deadline);
     signal?.throwIfAborted();
     throw new Error('No reply was committed before the wait ended');

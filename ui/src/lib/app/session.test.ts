@@ -59,7 +59,7 @@ describe('session', () => {
     vi.useFakeTimers();
     try {
       const reply = s.waitForCommit('rt-1');
-      await vi.advanceTimersByTimeAsync(4_000);
+      await vi.advanceTimersByTimeAsync(6_000);
       await reply;
       expect(calls).toEqual(['chat_response.get_turn_response', 'chat_response.get_turn_response']);
     } finally {
