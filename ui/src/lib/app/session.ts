@@ -180,6 +180,12 @@ export class Session {
   getContext() {
     return this.call('project', 'get_context', {});
   }
+  resolveContext(mode: string) {
+    return this.call('project', 'resolve_context', { mode });
+  }
+  listProjects() {
+    return this.call('project', 'list', {});
+  }
   selectContext(mode: string, project_id?: string) {
     return this.exchange(project_id ? { mode, project_id } : { mode });
   }

@@ -13,15 +13,21 @@
     credential?: string;
     configured: boolean;
     enabled: boolean;
+    available_models?: number;
   };
   type NativeProfile = { reference: string; model: string; oauth: boolean; selectable: boolean };
-  type Choice = { id: string; name: string; profile: NativeProfile };
+  type Choice = { id: string; name: string; profile?: NativeProfile; catalogSize: number };
+  type Project = { project_id: string; title: string; status: string };
   const modes = $derived(modesFor(subsidiary));
+  let allowedModes = $state<ChatMode[]>([]);
+  let projects = $state<Project[]>([]);
+  let projectId = $state('');
   let current = $state('');
   let choices = $state<Choice[]>([]);
   let provider = $state('');
   let model = $state('');
   let note = $state('');
+  let modeNote = $state('');
   const choice = $derived(choices.find((entry) => entry.id === provider));
   function unwrap(r: Receipt): Record<string, unknown> {
     const x = (r.result ?? {}) as Record<string, unknown>;
@@ -36,22 +42,19 @@
     const s = session;
     if (!s) return;
     void load(s);
+    void loadModes(s, modes);
   });
   async function load(s: Session) {
     try {
-      const [definitions, inventory, context] = await Promise.allSettled([
-        s.listProviders(), s.listNativeProfiles(), s.getContext()
+      const [definitions, inventory] = await Promise.all([
+        s.listProviders(), s.listNativeProfiles()
       ]);
       if (session !== s) return;
-      const read = (result: PromiseSettledResult<Receipt>) => {
-        if (result.status === 'rejected') throw result.reason;
-        const error = failed(result.value);
+      const read = (receipt: Receipt) => {
+        const error = failed(receipt);
         if (error) throw new Error(error);
-        return unwrap(result.value);
+        return unwrap(receipt);
       };
-      if (context.status === 'fulfilled' && !failed(context.value)) {
-        current = String(unwrap(context.value).mode ?? '');
-      }
       const providers = (read(definitions).providers as Provider[] | undefined) ?? [];
       const profiles = (read(inventory).providers as NativeProfile[] | undefined) ?? [];
       choices = providers.flatMap((entry) => {
@@ -60,27 +63,53 @@
           item.reference === entry.native_provider_id && item.selectable &&
           item.oauth === (entry.credential === 'oauth') && item.model && item.model !== '<unset>'
         );
-        return profile ? [{ id: entry.provider_id, name: entry.name ?? entry.provider_id, profile }] : [];
+        const catalogSize = entry.available_models ?? 0;
+        if (!profile && !catalogSize && entry.credential !== 'oauth') return [];
+        return [{ id: entry.provider_id, name: entry.name ?? entry.provider_id, profile, catalogSize }];
       });
       if (choices.length === 0) note = 'No provider has a selectable model configured.';
-      read(context);
     } catch (e) {
       note = `Could not read the options: ${(e as Error).message}`;
     }
   }
+  async function loadModes(s: Session, candidates: ChatMode[]) {
+    const [context, listing, ...resolved] = await Promise.allSettled([
+      s.getContext(), s.listProjects(),
+      ...candidates.filter((mode) => mode !== 'project').map((mode) => s.resolveContext(mode))
+    ]);
+    if (session !== s) return;
+    if (context.status === 'fulfilled' && !failed(context.value)) {
+      const selected = unwrap(context.value);
+      current = String(selected.mode ?? '');
+      projectId = String(selected.project_id ?? '');
+    } else {
+      modeNote = 'Could not read the current chat mode.';
+    }
+    projects = listing.status === 'fulfilled' && !failed(listing.value)
+      ? ((unwrap(listing.value).projects as Project[] | undefined) ?? []).filter((project) => project.status === 'ready')
+      : [];
+    const supported = resolved.flatMap((entry) => {
+      if (entry.status !== 'fulfilled' || failed(entry.value)) return [];
+      const mode = unwrap(entry.value).mode as ChatMode;
+      return candidates.includes(mode) ? [mode] : [];
+    });
+    allowedModes = candidates.filter((mode) => mode === current ||
+      (mode === 'project' ? projects.length > 0 : supported.includes(mode)));
+  }
+
   async function pickMode(m: ChatMode) {
-    if (!session) return;
+    if (!session || !allowedModes.includes(m) || (m === 'project' && !projectId)) return;
     try {
-      const r = await session.selectContext(m);
+      const r = await session.selectContext(m, m === 'project' ? projectId : undefined);
       const bad = failed(r);
-      note = bad ? `Mode not changed: ${bad}` : '';
-      if (!bad) current = m;
+      modeNote = bad ? `Mode not changed: ${bad}` : '';
+      if (!bad) current = String(unwrap(r).mode ?? current);
     } catch (e) {
-      note = `Mode not changed: ${(e as Error).message}`;
+      modeNote = `Mode not changed: ${(e as Error).message}`;
     }
   }
   async function pickModel() {
-    if (!session || !choice || model !== choice.profile.model) return;
+    if (!session || !choice?.profile || model !== choice.profile.model) return;
     try {
       const r = await session.setSelection(choice.profile.reference, model);
       const bad = failed(r);
@@ -93,12 +122,23 @@
 <div class="picker">
   <fieldset class="group">
     <legend class="display">Chat mode</legend>
-    {#each modes as m (m)}
+    {#each allowedModes as m (m)}
       <label class="mode" class:on={m === current}>
-        <input type="radio" name="mode" value={m} checked={m === current} disabled={!session} onchange={() => pickMode(m)} />
+        <input type="radio" name="mode" value={m} checked={m === current} disabled={!session || (m === 'project' && !projectId)} onclick={(event) => { event.preventDefault(); void pickMode(m); }} />
         {modeLabel(m, subsidiary)}
       </label>
     {/each}
+    {#if projects.length}
+      <label>Project
+        <select bind:value={projectId}>
+          <option value="" disabled>Choose a project</option>
+          {#each projects as project (project.project_id)}
+            <option value={project.project_id}>{project.title}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+    {#if modeNote}<p class="note" role="status">{modeNote}</p>{/if}
   </fieldset>
   <fieldset class="group">
     <legend class="display">Model</legend>
@@ -109,11 +149,14 @@
       </select>
     </label>
     <label>Model
-      <select bind:value={model} disabled={!choice}>
+      <select bind:value={model} disabled={!choice?.profile}>
         <option value="" disabled>Choose a model</option>
-        {#if choice}<option value={choice.profile.model}>{choice.profile.model}</option>{/if}
+        {#if choice?.profile}<option value={choice.profile.model}>{choice.profile.model}</option>{/if}
       </select>
     </label>
+    {#if choice && !choice.profile}
+      <p class="note" role="status">{choice.catalogSize ? `${choice.catalogSize} catalogued models. No selectable threetched profile.` : 'No selectable OAuth profile.'}</p>
+    {/if}
     <button type="button" class="set display" disabled={!session || !provider || !model} onclick={pickModel}>Set model</button>
   </fieldset>
   {#if !session}<p class="note">Not connected yet.</p>{:else if note}<p class="note" role="status">{note}</p>{/if}
