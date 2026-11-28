@@ -19,6 +19,12 @@ type Selection =
   | { mode: string; project_id?: string }
   | { provider_id: string; model_id: string };
 
+// The mounted door has four bounded execution workers. Keep one free for an
+// interactive action while hydration, provider discovery and mode discovery
+// share the remaining slots instead of turning excess calls into terminal
+// admission refusals.
+const MAX_CONCURRENT_DOOR_CALLS = 3;
+
 async function submitSelection(selection: Selection): Promise<Receipt> {
   const response = await fetch('/exchange/v1', {
     method: 'POST',
@@ -51,6 +57,8 @@ export class Session {
   status: SessionStatus = 'disconnected';
   private reducer = new FeedReducer();
   private listeners = new Set<(s: FeedState) => void>();
+  private activeCalls = 0;
+  private callWaiters: Array<() => void> = [];
 
   constructor(
     private door: Door,
@@ -67,8 +75,27 @@ export class Session {
     return () => this.listeners.delete(fn);
   }
 
-  call(plugin: string, method: string, args: unknown = {}): Promise<Receipt> {
-    return this.door.callMethod(plugin, method, args);
+  private acquireCallSlot(): Promise<void> {
+    if (this.activeCalls < MAX_CONCURRENT_DOOR_CALLS) {
+      this.activeCalls += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => this.callWaiters.push(resolve));
+  }
+
+  private releaseCallSlot(): void {
+    const next = this.callWaiters.shift();
+    if (next) next();
+    else this.activeCalls -= 1;
+  }
+
+  async call(plugin: string, method: string, args: unknown = {}): Promise<Receipt> {
+    await this.acquireCallSlot();
+    try {
+      return await this.door.callMethod(plugin, method, args);
+    } finally {
+      this.releaseCallSlot();
+    }
   }
 
   async loadComponents(): Promise<void> {
