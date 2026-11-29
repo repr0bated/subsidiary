@@ -3,8 +3,8 @@ import { modesFor } from './modes';
 import { gridColumns } from './layout';
 
 describe('mode picker', () => {
-  it('offers no Personal mode to a subsidiary', () => {
-    expect(modesFor(true)).not.toContain('personal');
+  it('offers only Administrative and UI Render to a subsidiary', () => {
+    expect(modesFor(true)).toEqual(['control_plane', 'ui_render']);
     expect(modesFor(false)).toContain('personal');
   });
 });
