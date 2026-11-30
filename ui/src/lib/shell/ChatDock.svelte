@@ -36,7 +36,8 @@
     }
   }
 </script>
-<aside class="dock" data-size={size} style:--dock-bottom={bottom} style:--dock-top={top} aria-label={title} {onkeydown}>
+<svelte:window {onkeydown} />
+<aside class="dock" data-size={size} style:--dock-bottom={bottom} style:--dock-top={top} aria-label={title}>
   <button type="button" class="tab display" aria-expanded={size !== 'min'} aria-controls={bodyId} onclick={toggle}>
     {size === 'min' ? `${title} ▲` : `Close ${title} ▼`}
   </button>
