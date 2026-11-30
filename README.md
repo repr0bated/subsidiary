@@ -33,7 +33,7 @@ cd subsidiary
 ```sh
 cd web3
 forge build
-forge test -vv          # 37 tests, including fuzzed properties
+forge test -vv          # 39 tests, including fuzzed properties
 ```
 
 Run a full hire on a local chain:
@@ -81,7 +81,7 @@ web3/script/verify-receipt.sh --event-id N --event-hash HASH --anchor $ANCHOR_AD
 ```sh
 cd ui
 npm install
-npm test                 # property tests for the door, catalog, feeds and chat transport
+npm test                 # 81 tests: web3, door, catalog, shell, canvas registry, chat
 npm run check            # svelte-check
 npm run build            # writes build/index.html and build/assets for the 3tched door
 npx vite preview         # then open /preview for a labelled sample of the look
