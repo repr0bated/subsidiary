@@ -33,7 +33,7 @@ cd subsidiary
 ```sh
 cd web3
 forge build
-forge test -vv          # 39 tests, including fuzzed properties
+forge test -vv          # 43 tests, including fuzzed properties
 ```
 
 Run a full hire on a local chain:

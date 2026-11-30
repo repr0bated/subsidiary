@@ -67,7 +67,7 @@ $ cast --help
 
 ## Test evidence
 
-Gas per test is in `.gas-snapshot` (`forge snapshot`). Coverage from `forge coverage --report summary`, 2026-11-26 (39 tests pass; the optimizer is off for coverage runs). The scripts are exercised by the demo, not by tests.
+Gas per test is in `.gas-snapshot` (`forge snapshot`). Coverage from `forge coverage --report summary`, 2026-11-26 (43 tests pass; the optimizer is off for coverage runs). The scripts are exercised by the demo, not by tests.
 
 | File | % Lines | % Statements | % Branches | % Funcs |
 |---|---|---|---|---|

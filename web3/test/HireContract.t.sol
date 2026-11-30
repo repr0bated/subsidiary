@@ -369,4 +369,39 @@ contract HireContractTest is Test {
         assertEq(h.client, client);
         assertEq(h.provider, p);
     }
+
+    /// Branch: provider double-confirms (AlreadyConfirmed on the provider path, not client path).
+    function test_ProviderDoubleConfirmReverts() public {
+        uint256 id = _delivered();
+        vm.prank(provider);
+        hires.confirm(id);
+        vm.prank(provider);
+        vm.expectRevert(abi.encodeWithSelector(HireContract.AlreadyConfirmed.selector, id));
+        hires.confirm(id);
+    }
+
+    /// Branch: warrantyEnd returns 0 for a hire that has not yet been completed.
+    function test_WarrantyEndBeforeCompletionIsZero() public {
+        uint256 id = _delivered(); // Delivered, not Completed
+        assertEq(hires.warrantyEnd(id), 0);
+    }
+
+    /// Branch: getClaim reverts on an out-of-range claimId.
+    function test_GetClaimUnknownReverts() public {
+        uint256 id = _completed();
+        vm.prank(client);
+        hires.fileClaim(id, CLAIM);
+        vm.expectRevert(abi.encodeWithSelector(HireContract.UnknownClaim.selector, id, uint256(1)));
+        hires.getClaim(id, 1); // only claimId 0 exists
+    }
+
+    /// Branch: resolveClaim reverts on a zero remedyHead.
+    function test_ResolveClaimZeroRemedyReverts() public {
+        uint256 id = _completed();
+        vm.prank(client);
+        hires.fileClaim(id, CLAIM);
+        vm.prank(provider);
+        vm.expectRevert(HireContract.ZeroHash.selector);
+        hires.resolveClaim(id, 0, bytes32(0));
+    }
 }
