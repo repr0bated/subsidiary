@@ -92,3 +92,14 @@ Jeremy: `lo` only (`127.0.0.1/8`), no routes.
 - At the time of this proof the host ran release 399, which still binds the
   legacy `10.0.0.2:20000` and `:20001`. Golden release from `8eb2c3da` removes
   them; see the addendum below once it is activated.
+
+## Addendum: release 403 (`9cc0edf3`) live, 2026-12-02T12:04Z
+
+- Release 401 (`8eb2c3da`) failed activation on `state schema pin mismatch for
+  chat_router` and rolled back to 399 automatically. Cause: picker `purpose`
+  change in `cf8fd86c`. Fixed by a pin entry in `core_persistence.rs` (`9cc0edf3`).
+- Release 403 activated (`activate rc=0`); bridge ready with 75 plugins.
+- Host: no `10.0.0.2:20000+` listeners remain.
+- kiroween and Jeremy: UI 200 and receipted `project.get_context` through
+  their labels; unknown label still refused at TLS.
+- Legacy `op-tunnel-door.service` disabled in kiroween and Jeremy.

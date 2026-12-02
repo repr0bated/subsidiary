@@ -1,6 +1,6 @@
 # Tasks — `ui-networking-authoritative-2026-11-27`
 
-Status: **IN PROGRESS** (2026-12-02: Tasks 1–8 done; Task 9 finishing). This plan implements the authoritative design dated 2026-11-27.
+Status: **DONE** (2026-12-02, release 403; owner sign-off pending). This plan implements the authoritative design dated 2026-11-27.
 
 Implementation belongs in `/srv/git/odbus-verified`; this repository records the authoritative requirements, design, and proof index. Follow `odbus-verified/AGENTS.md`, read the current `HANDOFF.md`, claim the task before backend edits, and keep one Cargo process active at a time. Tests, formatting, clippy, live listener changes, BPF attachment, and golden activation require the approvals stated in `requirements.md`.
 
@@ -96,7 +96,7 @@ Do not touch live `:8080` or attach BPF until all affected packages build togeth
   - **Verification:** Record exact time-bounded commands, redacted outputs, service versions, BPF attachment identity, schema-to-mounted-file comparison, call receipt, rollback readiness, and owner sign-off. Roll back on any identity ambiguity or invariant failure.
   - **Requirements:** REQ-002–REQ-008 and all success criteria except legacy removal.
 
-- [ ] **Task 9 — Remove the superseded browser delivery only after live proof**
+- [x] **Task 9 — Remove the superseded browser delivery only after live proof**
   - **Progress (2026-12-02):** (a) Rust relay/selectors removed in `173ce1e6`; (b) bridge run and `browser-port.py` no longer assign `20000+` ports; live removal of host `10.0.0.2:20000/20001` depends on the Golden release from `8eb2c3da`; (c) this documentation.
   - **Outcome:** Remove UI socat/framed relay behavior, per-identity browser ports `20000+`, `PortSelector`, browser `BrowserSelector::select`, and obsolete deployment state. Mark conflicting old specs superseded and update topology, OpenFlow UI, `HANDOFF.md`, and proof documentation. Keep unrelated control-plane tunnel behavior.
   - **Likely files:** Split into cleanup commits of five files or fewer: (a) Rust relay/selectors, (b) runit/provisioning, and (c) documentation/spec status.
