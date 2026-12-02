@@ -73,16 +73,70 @@ describe('session', () => {
     expect(isRetryable(new Error('proof expired'))).toBe(true);
   });
 
-  it('submits only the selected values to the exchange point', async () => {
-    const { door, calls } = fakeDoor(0);
-    const selections: unknown[] = [];
-    const s = new Session(door, async function* () {}, async (selection) => {
-      selections.push(selection);
-      return { success: true };
-    });
-    await s.selectContext('accountability');
-    await s.setSelection('p', 'm');
-    expect(selections).toEqual([{ mode: 'accountability' }, { provider_id: 'p', model_id: 'm' }]);
-    expect(calls).toEqual([]);
+});
+
+describe('picker through the mount', () => {
+  const purpose = JSON.stringify({
+    picker: 1,
+    properties: [
+      { name: 'mode', read: 'project.get_context#/mode', allowed: 'project.get_context#/allowed_modes', set: 'project.select_context' },
+      { name: 'project', read: 'project.get_context#/project_id', set: 'project.select_context' },
+      { name: 'provider', read: 'chat_router.GetState#/state/selected_provider', allowed: 'model_registry.list_providers#/providers', set: 'chat_router.SetSelection' },
+      { name: 'model', read: 'chat_router.GetState#/state/selected_model', allowed: 'model_registry.list_models#/models', set: 'chat_router.SetSelection' }
+    ]
+  });
+  function mountDoor() {
+    const calls: Array<[string, unknown]> = [];
+    const door: Door = {
+      async callMethod(plugin, method, args): Promise<Receipt> {
+        calls.push([`${plugin}.${method}`, args]);
+        if (method === 'ListUiSurfaces') return { success: true, result: { ui_surfaces: [{ path: '/models', name: 'Models', schema: 'chat_router.providers', purpose }] } };
+        if (method === 'get_context') return { success: true, result: { mode: 'ui_render', project_id: null, allowed_modes: ['control_plane', 'ui_render'] } };
+        if (method === 'GetState') return { success: true, result: { state: { selected_provider: 'opencode', selected_model: 'big-pickle' } } };
+        if (method === 'list_providers') return { success: true, result: { providers: [{ provider_id: 'opencode_go' }] } };
+        if (method === 'list_models') return { success: true, result: { models: [{ model_id: 'glm-5.3-flash' }] } };
+        return { success: true, outcome: 'completed', result: { mode: 'control_plane' } };
+      }
+    };
+    return { door, calls };
+  }
+  it('reads modes and the current selection from the sealed Models properties, one call per method', async () => {
+    const { door, calls } = mountDoor();
+    const s = new Session(door, async function* () {});
+    const schema = await s.readExchange();
+    expect(schema.modes?.allowed).toEqual(['control_plane', 'ui_render']);
+    expect(schema.modes?.current).toEqual({ mode: 'ui_render', project_id: undefined });
+    expect(schema.selection).toEqual({ provider: 'opencode', model: 'big-pickle' });
+    expect(calls.map(([c]) => c)).toEqual(['chat_router.ListUiSurfaces', 'project.get_context', 'chat_router.GetState']);
+  });
+  it('lists providers and one provider\'s models from the declared allowed sources', async () => {
+    const { door, calls } = mountDoor();
+    const s = new Session(door, async function* () {});
+    expect(await s.listAllowedProviders()).toEqual([{ provider_id: 'opencode_go' }]);
+    expect(await s.listAllowedModels('opencode_go')).toEqual([{ model_id: 'glm-5.3-flash' }]);
+    expect(calls.filter(([c]) => c !== 'chat_router.ListUiSurfaces')).toEqual([
+      ['model_registry.list_providers', {}],
+      ['model_registry.list_models', { provider_id: 'opencode_go', limit: 500 }]
+    ]);
+  });
+  it('sets mode and model with the declared setters, through the mount and not /exchange/v1', async () => {
+    const { door, calls } = mountDoor();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      const s = new Session(door, async function* () {});
+      await s.selectContext('accountability');
+      await s.setSelection('opencode.go_dashboard', 'glm-5.3-flash');
+      expect(calls.filter(([c]) => c !== 'chat_router.ListUiSurfaces')).toEqual([
+        ['project.select_context', { mode: 'accountability' }],
+        ['chat_router.SetSelection', { provider_id: 'opencode.go_dashboard', model_id: 'glm-5.3-flash' }]
+      ]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+  it('fails plainly when the Models surface declares no picker', async () => {
+    const door: Door = { async callMethod() { return { success: true, result: { ui_surfaces: [] } }; } };
+    await expect(new Session(door, async function* () {}).readExchange()).rejects.toThrow('declares no picker');
   });
 });

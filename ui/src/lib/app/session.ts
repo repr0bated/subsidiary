@@ -1,6 +1,7 @@
 import { FeedReducer, type FeedState, type Frame } from '../state/reducer';
 import type { SealedComponent } from '../catalog/sealed-catalog';
 import type { Door, Receipt } from '../door/types';
+import { atPointer, pickerFrom, propertyRef, type Picker } from '../shell/skeleton';
 
 /**
  * One browser session against the door (design §3, §4, §5). No polling, no timers:
@@ -19,25 +20,25 @@ type Selection =
   | { mode: string; project_id?: string }
   | { provider_id: string; model_id: string };
 
+/** What the picker reads: offered modes, the current mode and project, and the current model. */
+export type ExchangeSchema = {
+  success?: boolean;
+  error?: string;
+  modes?: {
+    allowed?: string[];
+    current?: { mode?: string; project_id?: string };
+  };
+  selection?: {
+    provider?: string;
+    model?: string;
+  };
+};
+
 // The mounted door has four bounded execution workers. Keep one free for an
 // interactive action while hydration, provider discovery and mode discovery
 // share the remaining slots instead of turning excess calls into terminal
 // admission refusals.
 const MAX_CONCURRENT_DOOR_CALLS = 3;
-
-async function submitSelection(selection: Selection): Promise<Receipt> {
-  const response = await fetch('/exchange/v1', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'omit',
-    body: JSON.stringify(selection)
-  });
-  const receipt = await response.json() as Receipt;
-  if (receipt.success === undefined) {
-    throw new Error(typeof receipt.error === 'string' ? receipt.error : 'Exchange Point returned no receipt');
-  }
-  return receipt;
-}
 
 function inner(r: Receipt): Record<string, unknown> {
   const x = (r.result ?? {}) as Record<string, unknown>;
@@ -62,8 +63,7 @@ export class Session {
 
   constructor(
     private door: Door,
-    private subscribeFeed: Subscribe,
-    private exchange: (selection: Selection) => Promise<Receipt> = submitSelection
+    private subscribeFeed: Subscribe
   ) {}
 
   get feeds(): FeedState {
@@ -176,25 +176,93 @@ export class Session {
     return inner(await this.call('chat_router', 'ListUiSurfaces', {})).ui_surfaces;
   }
   // ---- model and mode (requirement 4) ----
-  listProviders() {
-    return this.call('model_registry', 'list_providers', {});
+  // The sealed Models surface (chat_router ui_surfaces, path /models) declares, for each picker
+  // property, the method that reads it, the method that lists its allowed values and the method
+  // that sets it. Every one of them is an ordinary call through the mount.
+  private cachedPicker: Promise<Picker> | null = null;
+  private picker(): Promise<Picker> {
+    this.cachedPicker ??= (async () => {
+      const picker = pickerFrom(await this.listUiSurfaces());
+      if (!picker) throw new Error('the sealed Models surface declares no picker');
+      return picker;
+    })();
+    this.cachedPicker.catch(() => (this.cachedPicker = null));
+    return this.cachedPicker;
+  }
+  private async callAllowed(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const ref = (await this.picker()).properties.find((p) => p.name === name)?.allowed;
+    const at = ref ? propertyRef(ref) : null;
+    if (!at) throw new Error(`the sealed Models surface declares no allowed source for ${name}`);
+    const receipt = await this.call(at.plugin, at.method, args);
+    const body = inner(receipt);
+    if (receipt.success === false) {
+      throw new Error(typeof body.error === 'string' && body.error ? body.error : (receipt.outcome ?? 'refused'));
+    }
+    return atPointer(body, at.pointer);
+  }
+  private async setProperty(name: string, input: Selection): Promise<Receipt> {
+    const setter = (await this.picker()).properties.find((p) => p.name === name)?.set;
+    const at = setter ? propertyRef(setter) : null;
+    if (!at) throw new Error(`the sealed Models surface declares no setter for ${name}`);
+    return this.call(at.plugin, at.method, input);
   }
   listNativeProfiles() {
     return this.call('model_registry', 'native_list_providers', {});
   }
+  async listAllowedProviders(): Promise<unknown[]> {
+    const list = await this.callAllowed('provider', {});
+    return Array.isArray(list) ? list : [];
+  }
+  async listAllowedModels(providerId: string): Promise<unknown[]> {
+    const list = await this.callAllowed('model', { provider_id: providerId, limit: 500 });
+    return Array.isArray(list) ? list : [];
+  }
+  /** Offered modes, the current mode and project, and the current model, each read from the
+   * method its picker property names; one call per method. */
+  async readExchange(): Promise<ExchangeSchema> {
+    const picker = await this.picker();
+    const results = new Map<string, Promise<Record<string, unknown>>>();
+    const read = async (ref?: string): Promise<unknown> => {
+      if (!ref) return undefined;
+      const at = propertyRef(ref);
+      if (!at) throw new Error(`bad picker property reference: ${ref}`);
+      const key = `${at.plugin}.${at.method}`;
+      if (!results.has(key)) {
+        results.set(key, this.call(at.plugin, at.method, {}).then((receipt) => {
+          const body = inner(receipt);
+          if (receipt.success === false) {
+            throw new Error(typeof body.error === 'string' && body.error ? body.error : (receipt.outcome ?? 'refused'));
+          }
+          return body;
+        }));
+      }
+      return atPointer(await results.get(key)!, at.pointer);
+    };
+    const property = (name: string) => picker.properties.find((p) => p.name === name);
+    const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+    const [allowed, mode, project, selectedProvider, selectedModel] = await Promise.all([
+      read(property('mode')?.allowed),
+      read(property('mode')?.read),
+      read(property('project')?.read),
+      read(property('provider')?.read).catch(() => undefined),
+      read(property('model')?.read).catch(() => undefined)
+    ]);
+    return {
+      success: true,
+      modes: {
+        allowed: Array.isArray(allowed) ? allowed.filter((m): m is string => typeof m === 'string') : [],
+        current: { mode: text(mode), project_id: text(project) }
+      },
+      selection: { provider: text(selectedProvider), model: text(selectedModel) }
+    };
+  }
   setSelection(provider_id: string, model_id: string) {
-    return this.exchange({ provider_id, model_id });
-  }
-  getContext() {
-    return this.call('project', 'get_context', {});
-  }
-  resolveContext(mode: string) {
-    return this.call('project', 'resolve_context', { mode });
+    return this.setProperty('provider', { provider_id, model_id });
   }
   listProjects() {
     return this.call('project', 'list', {});
   }
   selectContext(mode: string, project_id?: string) {
-    return this.exchange(project_id ? { mode, project_id } : { mode });
+    return this.setProperty('mode', project_id ? { mode, project_id } : { mode });
   }
 }
