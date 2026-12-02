@@ -1,6 +1,6 @@
 # Tasks — `ui-networking-authoritative-2026-11-27`
 
-Status: **PROPOSED FOR OWNER APPROVAL**. This plan implements the authoritative design dated 2026-11-27.
+Status: **IN PROGRESS** (2026-12-02: Tasks 1–8 done; Task 9 finishing). This plan implements the authoritative design dated 2026-11-27.
 
 Implementation belongs in `/srv/git/odbus-verified`; this repository records the authoritative requirements, design, and proof index. Follow `odbus-verified/AGENTS.md`, read the current `HANDOFF.md`, claim the task before backend edits, and keep one Cargo process active at a time. Tests, formatting, clippy, live listener changes, BPF attachment, and golden activation require the approvals stated in `requirements.md`.
 
@@ -35,7 +35,8 @@ File lists below are expected scope, not permission to rewrite unrelated code. S
   - **Verification:** Build BPF artifacts into an explicit temporary directory without attaching them. With test approval, run map/key/lifecycle negative cases using fixtures or a disposable namespace.
   - **Requirements:** REQ-002.3–REQ-002.4, REQ-003, REQ-006.4, REQ-007.1.
 
-- [ ] **Task 4 — Replace dynamic browser selection with one raw `:8080` ingress**
+- [x] **Task 4 — Replace dynamic browser selection with one raw `:8080` ingress**
+  - **Done (2026-12-02):** `2416c689` delivers by the SNI label; no `sole_waiting_session` remains. Live proof in `docs/proof-of-work/ui-networking-authoritative-2026-11-27/live-proof-2026-12-02.md`. Open owner question: the `:8085` plain-port alias (`426c90bd`, owner 2026-11-29) is a second entry selected by port.
   - **Outcome:** Accept raw TCP on the shared `:8080` socket, take the `session_id` from the decrypted ClientHello SNI label (peeked, not consumed), and push the untouched `OwnedFd` to that identity. Never pick by which containers are present. Remove port- and browser-data-based selection from the new path. (Reopened 2026-11-27: the built `ad83b13` picks by `sole_waiting_session`.)
   - **Likely files:** one new `crates/op-grpc-bridge/src/runtime_browser_ingress.rs`, `crates/op-grpc-bridge/src/runtime_bootstrap.rs`, `crates/op-grpc-bridge/src/runtime_tunnel.rs`, `crates/op-grpc-bridge/src/lib.rs`, and `crates/op-grpc-bridge/Cargo.toml` if needed.
   - **Dependencies:** Tasks 2–3.
@@ -50,7 +51,8 @@ Do not proceed until Tasks 2–4 build together in one Cargo invocation, BPF art
 
 ## Phase B — Transfer custody and serve from container localhost
 
-- [ ] **Task 5 — Push browser fds over the identity's lungs D-Bus connection**
+- [x] **Task 5 — Push browser fds over the identity's lungs D-Bus connection**
+  - **Done (2026-12-02):** `ReceiveBrowser(h)` push in `runtime_lungs_browser.rs`; the waiter `BrowserMux`/`BrowserWaiterIdentity` removed in `173ce1e6`.
   - **Outcome:** The container's lungs side exports `ReceiveBrowser(h)`; the host calls it on the identity's own lungs connection to push one accepted TCP socket as a D-Bus Unix fd. No waiter, no pending call, no caller-supplied identity. (Reopened 2026-11-27: the built `a5eef32` uses `AcceptBrowser` waiters.)
   - **Likely files:** `crates/op-grpc-bridge/src/runtime_lungs.rs`, `crates/op-grpc-bridge/src/runtime_lungs_identity.rs`, one new `crates/op-grpc-bridge/src/runtime_lungs_browser.rs`, and `crates/op-grpc-bridge/Cargo.toml` if required.
   - **Dependencies:** Task 4.
@@ -59,7 +61,8 @@ Do not proceed until Tasks 2–4 build together in one Cargo invocation, BPF art
   - **Verification:** Safe package build. With test approval, focused tests cover two identities, at-most-once custody, bounded in-flight pushes, cancellation, and fd leaks.
   - **Requirements:** REQ-004, REQ-007.
 
-- [ ] **Task 6 — Replace the framed container browser relay with a local raw splice**
+- [x] **Task 6 — Replace the framed container browser relay with a local raw splice**
+  - **Done (2026-12-02):** `op-tunnel-door --lungs-socket` (`browser_fd.rs`) splices to `127.0.0.1:8443`; Jeremy's bridge serves pushed fds itself. kiroween's legacy `op-tunnel-door.service` waiter disabled.
   - **Outcome:** Make `op-tunnel-door` serve the pushed `ReceiveBrowser(h)` call, take the owned TCP fd, open `127.0.0.1:8443` inside the identity container, and splice raw streams with backpressure and half-close semantics. No waiters. Do not serve the axum router directly. (Reopened 2026-11-27: the built `9bc98f3` holds waiters.)
   - **Likely files:** `crates/op-tunnel-mux/src/bin/op-tunnel-door.rs`, one new `crates/op-tunnel-mux/src/browser_fd.rs`, `crates/op-tunnel-mux/src/lib.rs`, and `crates/op-tunnel-mux/Cargo.toml`.
   - **Dependencies:** Task 5.
@@ -83,7 +86,8 @@ Do not touch live `:8080` or attach BPF until all affected packages build togeth
   - **Verification:** Static runit/golden checks and safe builds only. Do not enable, restart, attach, or activate in this task.
   - **Requirements:** REQ-001.4, REQ-006, REQ-008.2, REQ-008.6.
 
-- [ ] **Task 8 — Complete focused coverage, then perform the owner-approved live proof**
+- [x] **Task 8 — Complete focused coverage, then perform the owner-approved live proof**
+  - **Done (2026-12-02):** tests `op-tunnel-mux` 3/3, bridge focused 23/23; live proof for kiroween and Jeremy (UI, `ListPlugins`, `GetSchema(openflow)` equal to the mounted file, receipted `project.get_context`, isolation by socket owner, unknown label and no SNI refused). Owner sign-off pending.
   - **Outcome:** First add package-scoped regression coverage for the full chain and negative cases. Then deploy and prove the path live through the shared `:8080` entry. The two-identity proof is a production step, not a development one (owner, 2026-11-28): development proves one identity end to end and the negative cases; production adds the second identity.
   - **Likely files:** At most one focused test file in each of `op-network`, `op-grpc-bridge`, and `op-tunnel-mux`; live evidence goes under `docs/proof-of-work/ui-networking-authoritative-2026-11-27/`. Split tests and operations into separate commits.
   - **Dependencies:** Task 7, owner-approved package tests, clean security/review findings, and explicit deployment approval.
@@ -93,6 +97,7 @@ Do not touch live `:8080` or attach BPF until all affected packages build togeth
   - **Requirements:** REQ-002–REQ-008 and all success criteria except legacy removal.
 
 - [ ] **Task 9 — Remove the superseded browser delivery only after live proof**
+  - **Progress (2026-12-02):** (a) Rust relay/selectors removed in `173ce1e6`; (b) bridge run and `browser-port.py` no longer assign `20000+` ports; live removal of host `10.0.0.2:20000/20001` depends on the Golden release from `8eb2c3da`; (c) this documentation.
   - **Outcome:** Remove UI socat/framed relay behavior, per-identity browser ports `20000+`, `PortSelector`, browser `BrowserSelector::select`, and obsolete deployment state. Mark conflicting old specs superseded and update topology, OpenFlow UI, `HANDOFF.md`, and proof documentation. Keep unrelated control-plane tunnel behavior.
   - **Likely files:** Split into cleanup commits of five files or fewer: (a) Rust relay/selectors, (b) runit/provisioning, and (c) documentation/spec status.
   - **Dependencies:** Task 8 owner sign-off.

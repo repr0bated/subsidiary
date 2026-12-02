@@ -24,7 +24,9 @@ The container is the identity is the WireGuard key. One thing. There is no mux. 
 
 The first step is the identity sled: the identifier it already holds names the container. No binding, or an inactive, unanchored, or expired identity: the connection goes nowhere. No fallback.
 
-## Target: `.kiro/specs/ui-networking-authoritative-2026-11-27/` (authoritative, not built)
+## Target: `.kiro/specs/ui-networking-authoritative-2026-11-27/` (authoritative, live since 2026-12-02)
+
+Live proof: `docs/proof-of-work/ui-networking-authoritative-2026-11-27/live-proof-2026-12-02.md` (kiroween and Jeremy).
 
 No mux. One shared entry `:8080`. The host peeks the TLS ClientHello's SNI, whose first label is the identity's `session_id` encrypted under a host key (`<label>.perspective.3tched.com`), decrypts it, and pushes the accepted socket itself to that identity's lungs connection (D-Bus Unix fd). Inside the container it is spliced to `127.0.0.1:8443`, where TLS ends at the axum door. SNI is allowed (owner, 2026-11-27). The spec forbids `route_localnet`, a container NIC, and selection by port, source address, path, cookie or headers. It supersedes `identity-aware-mux`, `browser-door-dispatch`, `openflow-browser-route` and `browser-lungs-handoff`.
 
@@ -40,7 +42,7 @@ Once this path is live, it is how every call to an identity's UI is made (owner,
 
 ## WireGuard and the Decoy (reference only; not part of the browser path)
 
-- WireGuard ends on the Decoy only (`standalone-network` design). The host has no WireGuard interface. Host interfaces: `CloudflareWARP` (`100.96.0.5/32`), `eth0`, `ovsbr0`, `ovs-system`, `dummy0`, `lo`.
+- WireGuard ends on the Decoy only (`standalone-network` design). The host has no WireGuard interface. Host interfaces (checked 2026-12-02): `CloudflareWARP` (`100.96.0.9/32`), `eth0`, `ovsbr0` (`10.0.0.2`, `100.96.0.5`, `10.200.0.1`, `188.68.58.237`), `ovs-gw` (`10.100.0.1/24`), `ovs-system`, `dummy0`, `lo`. `100.96.0.5` is no longer the WARP address.
 - Decoy: `ubuntu@129.80.64.127`, key `~jeremy/.ssh/vps_key` (no `decoy` host alias for jeremy). Interfaces: `wg-opdbus` (`10.0.0.1/24`, port 51821), `wg0` (51820), `wgcf-ingress`, `mesh-wg` (`192.168.250.1/30`; table 28061 routes `10.0.0.2` and `100.96.0.5` via `.2`), `enp0s6`.
 - Decoy nft: `wg-opdbus` traffic to `10.0.0.2:8080` and `:8090` is DNATed to `100.96.0.5` and masqueraded, so the peer's address is gone before the host. Other `wg-opdbus` traffic to `10.0.0.2` is marked `0x51820` for WARP or DNATed to the host's public `188.68.58.237`.
 - `wg-opdbus` peers: `lnF9hBrc…` = `10.0.0.5/32` (the router, handshaking); `HzneJZpK…` = `10.0.0.8/32`; `8fUis0DF…` (kiroween's key) has no allowed IPs and no handshake; `1CWFO9e6…` has no allowed IPs.
@@ -64,7 +66,8 @@ The browser reaches its container only by the SNI label and the lungs push (see 
 
 ## Host ports (not the UI)
 
-- `10.0.0.2:8080` — host `op-web-server` (the spec moves it off `:8080`)
+- `100.96.0.9:8080` — host `op-grpc-bridge` shared browser ingress (`/etc/op-dbus/env/OP_BROWSER_INGRESS_LISTEN`); `100.96.0.9:8085` — its plain-port alias
+- `10.0.0.2:8080` and `10.0.0.2:443` — owner relays `opdbus-door-alias-8080`/`-443` to `100.96.0.9:8080`; `10.0.0.2:8085` — relay to `100.96.0.9:8085` (2026-12-02)
 - `100.96.0.5:8090` — socat to `10.0.0.2:8090` (control-plane door)
 - `100.96.0.5:8443` — incusd
 
