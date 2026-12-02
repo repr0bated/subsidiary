@@ -116,7 +116,26 @@ describe('picker through the mount', () => {
     expect(await s.listAllowedModels('opencode_go')).toEqual([{ model_id: 'glm-5.3-flash' }]);
     expect(calls.filter(([c]) => c !== 'chat_router.ListUiSurfaces')).toEqual([
       ['model_registry.list_providers', {}],
-      ['model_registry.list_models', { provider_id: 'opencode_go', limit: 500 }]
+      ['model_registry.list_models', { provider_id: 'opencode_go' }]
+    ]);
+  });
+  it('lists every model of a provider by following the after cursor, sending no float limit', async () => {
+    const calls: Array<[string, unknown]> = [];
+    const page1 = [{ model_id: 'a' }, { model_id: 'b' }];
+    const page2 = [{ model_id: 'c' }];
+    const door: Door = {
+      async callMethod(plugin, method, args): Promise<Receipt> {
+        calls.push([`${plugin}.${method}`, args]);
+        if (method === 'ListUiSurfaces') return { success: true, result: { ui_surfaces: [{ path: '/models', name: 'Models', schema: 'chat_router.providers', purpose }] } };
+        const after = (args as { after?: { model_id: string } }).after;
+        return { success: true, result: after ? { models: page2, more: false } : { models: page1, more: true } };
+      }
+    };
+    const s = new Session(door, async function* () {});
+    expect(await s.listAllowedModels('openrouter')).toEqual([...page1, ...page2]);
+    expect(calls.filter(([c]) => c === 'model_registry.list_models').map(([, a]) => a)).toEqual([
+      { provider_id: 'openrouter' },
+      { provider_id: 'openrouter', after: { provider_id: 'openrouter', model_id: 'b' } }
     ]);
   });
   it('sets mode and model with the declared setters, through the mount and not /exchange/v1', async () => {

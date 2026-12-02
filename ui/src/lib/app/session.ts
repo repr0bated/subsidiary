@@ -39,6 +39,8 @@ export type ExchangeSchema = {
 // share the remaining slots instead of turning excess calls into terminal
 // admission refusals.
 const MAX_CONCURRENT_DOOR_CALLS = 3;
+// list_models pages hold 100 models by default; 50 pages is 5,000 models for one provider.
+const MAX_MODEL_PAGES = 50;
 
 function inner(r: Receipt): Record<string, unknown> {
   const x = (r.result ?? {}) as Record<string, unknown>;
@@ -189,7 +191,7 @@ export class Session {
     this.cachedPicker.catch(() => (this.cachedPicker = null));
     return this.cachedPicker;
   }
-  private async callAllowed(name: string, args: Record<string, unknown>): Promise<unknown> {
+  private async callAllowedPage(name: string, args: Record<string, unknown>): Promise<{ value: unknown; body: Record<string, unknown> }> {
     const ref = (await this.picker()).properties.find((p) => p.name === name)?.allowed;
     const at = ref ? propertyRef(ref) : null;
     if (!at) throw new Error(`the sealed Models surface declares no allowed source for ${name}`);
@@ -198,7 +200,7 @@ export class Session {
     if (receipt.success === false) {
       throw new Error(typeof body.error === 'string' && body.error ? body.error : (receipt.outcome ?? 'refused'));
     }
-    return atPointer(body, at.pointer);
+    return { value: atPointer(body, at.pointer), body };
   }
   private async setProperty(name: string, input: Selection): Promise<Receipt> {
     const setter = (await this.picker()).properties.find((p) => p.name === name)?.set;
@@ -210,12 +212,27 @@ export class Session {
     return this.call('model_registry', 'native_list_providers', {});
   }
   async listAllowedProviders(): Promise<unknown[]> {
-    const list = await this.callAllowed('provider', {});
-    return Array.isArray(list) ? list : [];
+    const { value } = await this.callAllowedPage('provider', {});
+    return Array.isArray(value) ? value : [];
   }
+  /** Every model of one provider. No `limit` is sent: arguments travel as protobuf Values, whose
+   * numbers are doubles (500 arrives as 500.0), and list_models takes an integer page size. So it
+   * takes the backend's default page and follows the `after` cursor while `more` is true. */
   async listAllowedModels(providerId: string): Promise<unknown[]> {
-    const list = await this.callAllowed('model', { provider_id: providerId, limit: 500 });
-    return Array.isArray(list) ? list : [];
+    const all: unknown[] = [];
+    let after: { provider_id: string; model_id: string } | undefined;
+    for (let page = 0; page < MAX_MODEL_PAGES; page += 1) {
+      const { value, body } = await this.callAllowedPage(
+        'model',
+        after ? { provider_id: providerId, after } : { provider_id: providerId }
+      );
+      const items = Array.isArray(value) ? value : [];
+      all.push(...items);
+      const last = items[items.length - 1] as { model_id?: unknown } | undefined;
+      if (body.more !== true || typeof last?.model_id !== 'string' || last.model_id === after?.model_id) break;
+      after = { provider_id: providerId, model_id: last.model_id };
+    }
+    return all;
   }
   /** Offered modes, the current mode and project, and the current model, each read from the
    * method its picker property names; one call per method. */
