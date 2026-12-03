@@ -145,7 +145,7 @@ The method contract has one source: `tools/ai-sdk-cli/schema.json` and `tools/ch
 
 `op-grpc-bridge/build.rs` calls `prepare_build_contract()` before it loads plugin schemas. That fills the slot from `schema.json`. It does not execute Node and it does not read `/dev/shm`. `schema()` with an empty slot still panics unless a sealed blob exists, same as threetched.
 
-`opblob seal-plugins` still tries the real capture. If Node or `dist/index.mjs` is absent, it skips that plugin and continues. If both are present and `--schema` does not match `schema.json`, the seal aborts. The golden build chroot has neither Node nor the bundle (`dist/` is gitignored and the build uses `git archive`), and nothing stages them the way `capture_pair` stages threetched. These plugins are therefore not in a Golden catalog until that staging exists. Do not edit `golden.sh` for it.
+`opblob seal-shm` and `opblob seal-plugins` both withhold these plugins. The host has Node and `dist/`, so a real capture there would write them into `/var/lib/opdbus/plugin-blobs`. The golden chroot has neither (`dist/` is gitignored and the build uses `git archive`), so its seal would omit them and `build-receipt.sh` would exit 3 on `removed_from_host_persisted`. `prepare_schema_capture` still runs the CLI and aborts when `--schema` does not match `schema.json`; the sealer does not call it until Golden stages Node and the bundle the way `capture_pair` stages threetched. Do not edit `golden.sh` for it.
 
 Capability ids follow the threetched policy hash so they stay unique without a hand-maintained table:
 
