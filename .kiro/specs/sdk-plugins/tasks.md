@@ -76,7 +76,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Result:** `npm run build` exited 0 in both tool directories. `dist/` is gitignored.
 - [x] 11. Real `ai-sdk-cli` message
   - **Result:** Exit 1. Stdout 0 bytes. Stderr ends with `An error occurred.` POST `http://127.0.0.1:844/v1/chat/completions` returned 405, `Allow: GET, HEAD`, with browser CSP headers. Model string sent: `glm-5.3-flash`.
-  - **Superseded:** the 405 was the CLI constructing `/v1/chat/completions`. The gateway on `127.0.0.1:844` owns the route. The replacement is not `call_nested` into `chat_router.start_generation`: `Runtime::call` refuses a new operation while the caller holds an execution gate (`runtime.rs` 977–978), which prevents nested commands. The model is the UI string, set once. Tracker stage 1 has no checkpoint. Tracker stage 2 is JEV content appropriateness on this same call.
+  - **Superseded:** the 405 was `POST /v1/chat/completions`. The bridge's chat surface is `ws://127.0.0.1:844/ws/chat`, and the prompt frame is `{"type":"message","content":"<text>"}`. That `type` is the frame, not the SDK message. The frame is sent only after `prepare_native_generation` on the host-root-bound Lungs connection and `acknowledge` of the `Prepared` one-use admission. A bare Node dial is refused. The CLI does not open `/ws/chat`. Nested `start_generation` stays refused at `runtime.rs` 977–978.
 - [ ] 12. Same payload through `chat-sdk-cli`
   - **Result:** Not run. Task 11 did not exit 0 and stdout had no text chunks.
 

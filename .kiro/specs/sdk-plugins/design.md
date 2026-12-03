@@ -4,7 +4,7 @@
 
 The UI sets a model string once at the start of the chat and gets a receipt. Later messages carry that same string. There is no backend picker and no `chat_router.SetSelection` on this path. Model and mode selection are out of scope. The threetched gateway's configured starting value is what replaces a picker.
 
-Every message is one FUSE method on the identity's mounted 3tchedFS or threetchedFS (`operations/ai_sdk/chat/call` or `operations/chat_sdk/chat/call`). That file is the D-Bus method and enters `Runtime::call` once. The plugin checks the sealed script digest, then `run_command` runs Node on the bundled CLI. The CLI sends the model string to the threetched (zeroclaw) gateway on `127.0.0.1:844` and does not construct a route path. The gateway owns routing.
+Every message is one FUSE method on the identity's mounted 3tchedFS or threetchedFS (`operations/ai_sdk/chat/call` or `operations/chat_sdk/chat/call`). That file is the D-Bus method and enters `Runtime::call` once. The plugin checks the sealed script digest, then `run_command` runs Node on the bundled CLI. The CLI converts the SDK messages into prompt text and chunks. It does not open the gateway. The tracker sends the prompt only after the one-use route is prepared.
 
 The execution tracker has two stages on that one call. Stage 1 is the checks it already runs, with no checkpoint (`is_checkpointed_chat_entry` stays false). Stage 2 asks the JEV model whether the message content is appropriate, then the receipt is committed or refused. The handler does not start a nested command. `Runtime::call` refuses a new operation while this call still holds its execution gate (`runtime.rs` 977–978), which is what prevents nested commands, including `call_nested` into `chat_router.start_generation`.
 
@@ -31,9 +31,10 @@ runtime_chat dispatch
   _3tched_fs::fuse_process::run_command
         │
         ▼
-threetched gateway 127.0.0.1:844
-  model string unchanged
-  gateway owns the route
+tracker, after the route is Prepared
+  ws://127.0.0.1:844/ws/chat
+  frame {"type":"message","content":"<prompt text>"}
+  CLI does not open this socket
   CLI stdout: UIMessageChunk[]
         │
         ▼
@@ -78,16 +79,16 @@ Node is `/usr/local/lib/node-v22.23.5/bin/node` (v22.23.5). `npm run build` in t
 Both CLIs implement the same edges:
 
 ```js
-const GATEWAY_ORIGIN = "http://127.0.0.1:844";
-// No model route is built here. threetched owns routing behind the origin.
-
 // --schema → print SCHEMA, exit 0
 // else readRequest(): stdin if it has bytes, else argv[2] if it is the only arg
 // empty messages → process.stdout.write("[]\n"); exit 0
-// else call the gateway with { model } and write JSON.stringify(chunks)
+// else turn messages into prompt text and chunks
+// no GATEWAY_ORIGIN, no POST /v1/chat/completions, no /ws/chat dial
 ```
 
-The CLI points its provider at `GATEWAY_ORIGIN` only and does not choose a route path such as `/v1/chat/completions`. A POST to that path returned HTTP 405 (`Allow: GET, HEAD`) on 2026-12-03. That path was the CLI constructing a route. The gateway on `127.0.0.1:844` owns the route. No `apiKey`. The `provider` field is required on the request and is not read again. The `model` string is the one the UI set at the start of the chat. The CLI does not look up a model.
+The CLI does not call the gateway. `POST http://127.0.0.1:844/v1/chat/completions` returned HTTP 405 (`Allow: GET, HEAD`) on 2026-12-03 because that path is not the chat surface. The bridge opens `ws://127.0.0.1:844/ws/chat?agent_alias&session_id&stateless_generation=1` and, after the handshake, sends `{"type":"message","content": prompt}` (`chat_router_generation.rs` 434–439). That `type` is the frame kind. The SDK message stays `{ role, id, parts }` with no message `type`. Both `schema.json` files keep that one object.
+
+The prompt frame is not a bare dial. `register` stores a one-use admission. The gateway reaches it through `Lungs.prepare_native_generation`, which requires the connection already host-root-bound to the forwarded SID1 (`runtime_lungs.rs` 56–79). `acknowledge` (`native_generation_admission.rs` 269–298) accepts only `AdmissionState::Prepared` for that session, alias, provider, and model. `verify_selection` (lines 408–414) refuses a `connected` provider or model that differs. `before_prompt.check` (lines 420–433) runs before the frame. `commit_native_generation` consumes the turn and rechecks the pidfd-backed Lungs identity. A Node client that opens `/ws/chat` and writes `{type:"message"}` skips that preparation, so the gateway refuses it. No `apiKey`. The `provider` field stays on the SDK request and is not a URL. The model string is the one the UI set at the start of the chat.
 
 `/etc/runit/sv/threetched/run` does not exist on this host. The gateway is the threetched (zeroclaw) binary. The installed service is `/etc/sv/threetched-gateway/run` (enabled from `/etc/runit/runsvdir/default/threetched-gateway`). That script sets `HOST=127.0.0.1` and `PORT=844`, then runs `threetched gateway start --host 127.0.0.1 --port 844`. The origin stays `http://127.0.0.1:844`. It is not 8084.
 

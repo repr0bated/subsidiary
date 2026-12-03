@@ -2,7 +2,7 @@
 
 ## Introduction
 
-Two sealed plugins, `ai_sdk` and `chat_sdk`, each expose one method, `chat`. A call runs a pinned Node 22 CLI. The CLI reads one JSON request, calls the model through the threetched gateway, and prints `UIMessageChunk[]` as JSON. The model is a string the caller already chose. Neither CLI nor plugin reads provider config or secrets.
+Two sealed plugins, `ai_sdk` and `chat_sdk`, each expose one method, `chat`. A call runs a pinned Node 22 CLI. The CLI reads one JSON request and prints `UIMessageChunk[]` as JSON. The model string is the one the caller already set. The gateway frame is the tracker's, on the prepared `/ws/chat` route. Neither CLI nor plugin reads provider config or secrets.
 
 This spec is the source of truth for the brief at `docs/briefs/sdk-plugins.md`. The spec lives in this product repo. The implementation lives in the `hackathon/kiroween` worktree of `odbus-verified` (`/srv/git/odbus-verified-wt/kiroween`).
 
@@ -23,7 +23,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 - **Model string**: the `model` field on the request. It is opaque text the UI set once at the start of the chat. That set is one call and its receipt. Later messages in the chat carry the same string. This feature does not parse, map, or default it, and it does not call `chat_router.SetSelection`. Model and mode selection are out of scope.
 - **Provider string**: the `provider` field. It is recorded on the request and is not used to choose a URL or a route.
-- **Gateway**: the threetched (zeroclaw) binary. The installed service is runsv `threetched-gateway` (`/etc/sv/threetched-gateway/run`, `PORT=844`), running `threetched gateway start --config-dir /var/lib/zeroclaw --host 127.0.0.1 --port 844`. It listens on `127.0.0.1:844`. Nothing in this spec uses 8084. The CLI sends the model string to that process and does not construct a route path. The gateway owns routing. Its configured starting value is what replaces a backend picker.
+- **Gateway**: the threetched (zeroclaw) binary. The installed service is runsv `threetched-gateway` (`/etc/sv/threetched-gateway/run`, `PORT=844`), running `threetched gateway start --config-dir /var/lib/zeroclaw --host 127.0.0.1 --port 844`. It listens on `127.0.0.1:844`. Nothing in this spec uses 8084. The chat surface the bridge uses is the WebSocket `ws://127.0.0.1:844/ws/chat`, not `POST /v1/chat/completions`. The prompt frame is `{"type":"message","content":"<text>"}`. That `type` is the frame kind. It is not a field on the SDK message. The frame is sent only after a one-use route is prepared. A bare connection does not pass that check.
 - **Call surface**: one FUSE method on the identity's mounted 3tchedFS or threetchedFS (`operations/<plugin>/chat/call`). That file is the D-Bus method. It enters `Runtime::call` once. There is no second HTTP API.
 - **Execution tracker**: every message. Two stages on that one call. Stage 1 is the checks the tracker already runs, with no checkpoint. Stage 2 is the JEV model checking that the message content is appropriate. A nested command is refused while this call still holds its execution gate.
 - **Chunk**: one AI SDK `UIMessageChunk` object. The CLI prints a JSON array of them. The plugin method returns `{ chunks: <that array> }`.
@@ -49,7 +49,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 2. WHEN the CLI receives a request, THE CLI SHALL read one JSON object and print a JSON array of chunks to stdout, then exit 0.
 3. THE request MAY arrive on stdin, or as exactly one argv string. THE CLI SHALL refuse a request that is present both on stdin and as argv.
 4. WHEN `messages` is empty, THE CLI SHALL print `[]` and exit 0 without calling the gateway.
-5. WHEN `messages` is not empty, THE CLI SHALL send the caller-supplied `model` string to the threetched gateway on `127.0.0.1:844` and print the resulting chunks. THE CLI SHALL NOT construct a route path.
+5. WHEN `messages` is not empty, THE CLI SHALL turn those messages into prompt text and print chunks for the text it is given. THE CLI SHALL NOT POST `/v1/chat/completions` and SHALL NOT open `/ws/chat`. The admitted prompt frame is the tracker's.
 6. IF the CLI cannot parse the request, or the gateway call fails, THEN THE CLI SHALL exit non-zero and SHALL NOT print a chunk array on stdout.
 7. THE CLI SHALL NOT read environment variables for API keys, and SHALL NOT read or write `/etc/op-dbus/secrets`.
 
@@ -69,8 +69,8 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 1. THE UI SHALL set the model string once at the start of the chat. THAT call SHALL return a receipt. Later messages in the same chat SHALL carry that same string.
 2. THE backend SHALL NOT run a picker and SHALL NOT call `chat_router.SetSelection` for this feature. Model and mode selection are out of scope. The gateway's configured starting value is what replaces a backend picker.
-3. THE CLI SHALL send `model` to the gateway unchanged and SHALL NOT open provider config, a picker, or Cozo, and SHALL NOT choose a route path.
-4. THE `provider` string SHALL NOT select a different gateway. The gateway is the threetched binary on `127.0.0.1:844`.
+3. THE model string SHALL be carried on the request unchanged. THE CLI SHALL NOT open provider config, a picker, or Cozo, and SHALL NOT choose a gateway path.
+4. THE gateway chat frame is `{"type":"message","content":"<prompt text>"}` on `/ws/chat` (`chat_router_generation.rs` `ws_url` sets that path; the send is lines 434–439). Before that send, the bridge registers a one-use admission, the gateway's Lungs connection must call `prepare_native_generation` while already host-root-bound to the forwarded SID1, `acknowledge` accepts only the `Prepared` state, and `before_prompt.check` runs. `commit_native_generation` then consumes the turn and rechecks the pidfd-backed Lungs identity. A Node process that only dials `/ws/chat` has none of that, so it is refused. THE CLI SHALL NOT open that socket.
 
 ### Requirement 5: No secrets and no live release
 
@@ -129,7 +129,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 1. `UIMessageChunk` on the wire is a JSON object with a string `type` and the rest of the AI SDK chunk fields. The sealed schema does not enumerate every chunk variant.
 2. Empty `messages` is a contract check, not a model call. A non-empty request is what hits the gateway.
-3. The threetched gateway on `127.0.0.1:844` handles routing internally. The CLI passes the model string and does not construct a route path. The gateway's configured starting value replaces a backend picker. Model and mode selection are out of scope.
+3. The gateway chat surface is `/ws/chat`. The 405 was `POST /v1/chat/completions`, which that process does not serve. The frame `type` is required there. The SDK message still has no top-level `type`. The CLI does not open the socket. The route is a one-use admission prepared on the pidfd-backed Lungs connection.
 4. Registration is `inventory::submit!` in the plugin file. `default_registry.rs` has no name table to edit. The brief's "register in default_registry" is that `PluginReg`.
 5. `supports(plugin, method)` must return true for `ai_sdk.chat` and `chat_sdk.chat`, or `Runtime::call` never reaches the new arm.
 6. JEV content appropriateness is stage 2 of the same tracker call, through `judge_under_guard`. That function posts to TypeSafe System One. It does not enter `Runtime::call`, so it is not a nested command. The judgment model is the host's configured JEV route, not the UI model string.
