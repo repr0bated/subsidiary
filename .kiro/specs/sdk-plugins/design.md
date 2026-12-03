@@ -64,7 +64,9 @@ const GATEWAY_BASE = `${GATEWAY_ORIGIN}/v1`;
 // else call the gateway with { model } and write JSON.stringify(chunks)
 ```
 
-`createOpenAICompatible({ name: "threetched-gateway", baseURL: GATEWAY_BASE })` with no `apiKey`. The `provider` field is required on the request and is not read again.
+`createOpenAICompatible({ name: "threetched-gateway", baseURL: GATEWAY_BASE })` with no `apiKey`. The `provider` field is required on the request and is not read again. The `model` string is the one the UI sent. The CLI does not look up a model.
+
+`/etc/runit/sv/threetched/run` does not exist on this host. The installed gateway service is `/etc/sv/threetched-gateway/run` (enabled from `/etc/runit/runsvdir/default/threetched-gateway`). That script sets `HOST=127.0.0.1` and `PORT=844`, then runs `threetched gateway start --host 127.0.0.1 --port 844`. `GATEWAY_BASE` stays `http://127.0.0.1:844/v1`. It is not 8084.
 
 `ai-sdk-cli` uses `streamText` from `ai` against `gateway.chatModel(model)` and collects `toUIMessageStream()` into an array. The `ai` barrel also imports `@ai-sdk/gateway`, which imports the real `@vercel/oidc` package (3.2.0, already in the lockfile). That package calls `require("fs")` and `require("path")`. The esbuild script is ESM, so each `build` script prepends `createRequire(import.meta.url)` and esbuild's `__require` uses it. There is no `oidc-stub.mjs` and no `--alias`. The CLI still does not call the Vercel gateway. The openai-compatible provider is the package that sends the model string.
 
