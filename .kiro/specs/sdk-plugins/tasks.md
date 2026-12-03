@@ -65,7 +65,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 ## Phase 4: message shape, subids, and a real gateway call
 
 - [x] 6. Gateway port
-  - **Result:** `/etc/runit/sv/threetched/run` is absent. `/etc/sv/threetched-gateway/run` sets `PORT=844`. `GATEWAY_BASE` stays `http://127.0.0.1:844/v1`. Not 8084.
+  - **Result:** `/etc/runit/sv/threetched/run` is absent. `/etc/sv/threetched-gateway/run` sets `PORT=844`. The CLI base is still `http://127.0.0.1:844/v1`. That is the port, not a working chat route. See the open blocker on task 11. Not 8084.
 - [x] 7. UI message input
   - **Result:** `schema.json` message items require `role`, `id`, and `parts`. No top-level `type` on a message. Both CLIs rebuilt; `--schema` matched the files (exit 0).
 - [x] 8. OSCAL method subids
@@ -75,7 +75,8 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 - [x] 10. Rebuild both CLIs
   - **Result:** `npm run build` exited 0 in both tool directories. `dist/` is gitignored.
 - [x] 11. Real `ai-sdk-cli` message
-  - **Result:** Exit 1. Stdout 0 bytes. Stderr ends with `An error occurred.` POST `http://127.0.0.1:844/v1/chat/completions` returned 405, `Allow: GET, HEAD`. Model string sent: `glm-5.3-flash`.
+  - **Result:** Exit 1. Stdout 0 bytes. Stderr ends with `An error occurred.` POST `http://127.0.0.1:844/v1/chat/completions` returned 405, `Allow: GET, HEAD`, with browser CSP headers. Model string sent: `glm-5.3-flash`.
+  - **Open blocker:** The CLI posts an OpenAI chat-completions path. `crates/op-grpc-bridge/src/chat_router_runtime.rs` uses the same host (`DEFAULT_ENDPOINT` is `http://127.0.0.1:844`) and does not call `/v1/chat/completions`. Its calls are `/api/config*`, `/api/events`, `/health`, and `POST {endpoint}/a2a/{agent_alias}` with JSON-RPC `message/send` (line 1937). `chat_under_guard` (lines 1916–1931) refuses a provider or a non-empty model that differs from chat_router's current selection. The 405 is that unknown path, not a wrong port. No CLI rerun can pass until an endpoint is chosen: an OpenAI-compatible route on the gateway, the CLIs posting to `/a2a/<alias>` (still subject to that selection guard), or another path. Not chosen.
 - [ ] 12. Same payload through `chat-sdk-cli`
   - **Result:** Not run. Task 11 did not exit 0 and stdout had no text chunks.
 
