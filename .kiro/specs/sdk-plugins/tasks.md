@@ -62,6 +62,23 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 - [x] `cargo check -p op-grpc-bridge -p op-plugins --lib` exited 0 once after both plugins (warnings only, pre-existing; 2026-12-03)
 - [x] No Golden release, no `zcall --yes`, no secrets added
 
+## Phase 4: message shape, subids, and a real gateway call
+
+- [x] 6. Gateway port
+  - **Result:** `/etc/runit/sv/threetched/run` is absent. `/etc/sv/threetched-gateway/run` sets `PORT=844`. `GATEWAY_BASE` stays `http://127.0.0.1:844/v1`. Not 8084.
+- [x] 7. UI message input
+  - **Result:** `schema.json` message items require `role`, `id`, and `parts`. No top-level `type` on a message. Both CLIs rebuilt; `--schema` matched the files (exit 0).
+- [x] 8. OSCAL method subids
+  - **Result:** `exp.service.ai-sdk.chat@v1` and `exp.service.chat-sdk.chat@v1` are on the chat `MethodDecl`.
+- [x] 9. Library check after the subid change
+  - **Result:** `cargo check -p op-plugins -p op-grpc-bridge --lib` exited 0 on 2026-12-03 (`Finished dev profile` in 1.25s, pre-existing warnings).
+- [x] 10. Rebuild both CLIs
+  - **Result:** `npm run build` exited 0 in both tool directories. `dist/` is gitignored.
+- [x] 11. Real `ai-sdk-cli` message
+  - **Result:** Exit 1. Stdout 0 bytes. Stderr ends with `An error occurred.` POST `http://127.0.0.1:844/v1/chat/completions` returned 405, `Allow: GET, HEAD`. Model string sent: `glm-5.3-flash`.
+- [ ] 12. Same payload through `chat-sdk-cli`
+  - **Result:** Not run. Task 11 did not exit 0 and stdout had no text chunks.
+
 ## Out of scope for these tasks
 
 Do not retarget `submit_turn`. Do not edit `fuse_process.rs`. Do not seal or deploy.
