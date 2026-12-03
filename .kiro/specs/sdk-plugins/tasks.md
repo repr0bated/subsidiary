@@ -6,7 +6,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 
 ## Phase 1: ai CLI
 
-- [ ] 1. `tools/ai-sdk-cli` source and package
+- [x] 1. `tools/ai-sdk-cli` source and package
   - **Description:** Add `package.json` (`ai`, `@ai-sdk/openai-compatible`, esbuild devDependency, `"type": "module"`, `npm run build` bundles `index.mjs` to `dist/index.mjs`). Implement `--schema`, stdin-or-one-argv request, empty `messages` → `[]`, otherwise `streamText` at `http://127.0.0.1:844/v1` with the given model string and no API key.
   - **Acceptance:** Request schema matches design.md. No secret literals. `provider` does not change the URL.
   - **Verify:** `npm run build` exits 0. `node dist/index.mjs --schema` prints JSON. The empty-message pipe prints `[]` and exits 0.
@@ -15,11 +15,11 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Scope:** S
 
 ### Checkpoint: ai CLI
-- [ ] `--schema` and the empty stdin smoke have been run and exited 0
+- [x] `--schema` and the empty stdin smoke have been run and exited 0
 
 ## Phase 2: ai plugin
 
-- [ ] 2. `ai_sdk` capture, dispatch, inventory
+- [x] 2. `ai_sdk` capture, dispatch, inventory
   - **Description:** `state_plugins/ai_sdk.rs` captures `--schema`, pins the script SHA-256, and dispatches `chat` through `run_command` with the request as the single argv JSON. `mod.rs` declares the module. `PluginReg` is submitted from this file.
   - **Acceptance:** Digest mismatch refuses before spawn. Stdout array becomes `{ chunks }`. Environment is cleared. Node path is the v22 binary.
   - **Verify:** Compiles as part of task 3. No `cargo test`.
@@ -27,7 +27,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Files:** `crates/op-plugins/src/state_plugins/ai_sdk.rs`, `crates/op-plugins/src/state_plugins/mod.rs`
   - **Scope:** M
 
-- [ ] 3. `runtime_chat` admits `ai_sdk.chat`
+- [x] 3. `runtime_chat` admits `ai_sdk.chat`
   - **Description:** `supports` returns true only for method `chat`. The dispatch arm loads the sealed example and calls `ai_sdk::dispatch` next to the threetched arm, with `authorize_nested`.
   - **Acceptance:** Any other `ai_sdk` method is unsupported. The arm does not read the picker.
   - **Verify:** `cargo check -p op-grpc-bridge -p op-plugins --lib` exits 0.
@@ -36,11 +36,11 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Scope:** S
 
 ### Checkpoint: ai plugin typechecks
-- [ ] `cargo check -p op-grpc-bridge -p op-plugins --lib` exited 0 after tasks 2 and 3
+- [x] `cargo check -p op-grpc-bridge -p op-plugins --lib` exited 0 after tasks 2 and 3 (same run as the brief gate, after task 5)
 
 ## Phase 3: chat CLI and plugin
 
-- [ ] 4. `tools/chat-sdk-cli` source and package
+- [x] 4. `tools/chat-sdk-cli` source and package
   - **Description:** Same stdin/argv/`--schema`/empty-message contract. Dependencies `chat`, `@chat-adapter/web`, `@chat-adapter/state-memory`. A non-empty request runs a `Chat` with the web adapter and memory state; the bot's model call uses the same gateway and model string.
   - **Acceptance:** `--schema` JSON matches the ai CLI schema. Empty stdin smoke prints `[]`.
   - **Verify:** `npm run build`, `--schema`, and the empty-message pipe, each exit 0.
@@ -48,7 +48,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Files:** `tools/chat-sdk-cli/package.json`, `tools/chat-sdk-cli/index.mjs`
   - **Scope:** M
 
-- [ ] 5. `chat_sdk` plugin and dispatch arm
+- [x] 5. `chat_sdk` plugin and dispatch arm
   - **Description:** Copy the `ai_sdk` plugin shape for `chat_sdk` and `CHAT_SDK_CLI_BIN`. Add `supports` and the dispatch arm.
   - **Acceptance:** Same digest and `{ chunks }` rules. No shared mutable process with `ai_sdk`.
   - **Verify:** `cargo check -p op-grpc-bridge -p op-plugins --lib` exits 0.
@@ -57,10 +57,10 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Scope:** M
 
 ### Checkpoint: brief gate
-- [ ] Both `--schema` commands exited 0
-- [ ] Both empty-message pipes exited 0 and printed a JSON array
-- [ ] `cargo check -p op-grpc-bridge -p op-plugins --lib` exited 0 once after both plugins
-- [ ] No Golden release, no `zcall --yes`, no secrets added
+- [x] Both `--schema` commands exited 0 (2026-12-03, Node v22.23.5, host)
+- [x] Both empty-message pipes exited 0 and printed `[]`
+- [x] `cargo check -p op-grpc-bridge -p op-plugins --lib` exited 0 once after both plugins (warnings only, pre-existing; 2026-12-03)
+- [x] No Golden release, no `zcall --yes`, no secrets added
 
 ## Out of scope for these tasks
 

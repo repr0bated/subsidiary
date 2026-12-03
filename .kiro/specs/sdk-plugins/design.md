@@ -66,9 +66,9 @@ const GATEWAY_BASE = `${GATEWAY_ORIGIN}/v1`;
 
 `createOpenAICompatible({ name: "threetched-gateway", baseURL: GATEWAY_BASE })` with no `apiKey`. The `provider` field is required on the request and is not read again.
 
-`ai-sdk-cli` uses `streamText` from `ai` against `provider(model)` and collects `toUIMessageStream()` (or the v7 equivalent that yields `UIMessageChunk`) into an array.
+`ai-sdk-cli` uses `streamText` from `ai` against `gateway.chatModel(model)` and collects `toUIMessageStream()` into an array. The `ai` barrel also imports `@ai-sdk/gateway`, which dynamically requires `@vercel/oidc`. An ESM esbuild bundle cannot emit that require, and this CLI never calls the Vercel gateway, so the bundle aliases `@vercel/oidc` to a local stub that returns no token. The openai-compatible provider is the real package.
 
-`chat-sdk-cli` builds a `Chat` with `createWebAdapter` (`userName: "sdk"`, `getUser` returns a fixed local user `{ id: "local" }`, protocol `ai-sdk`) and `createMemoryState()`. The message handler calls the same gateway. The CLI invokes `handleWebhook` with a `Request` whose body is the inbound messages, then collects the AI SDK stream from the `Response` into the same JSON array. No HTTP server is bound.
+`chat-sdk-cli` builds a `Chat` with `createWebAdapter` (`userName: "sdk"`, `getUser` returns a fixed local user `{ id: "local" }`, protocol `ai-sdk`, which is also that adapter's default) and `createMemoryState()`. The message handler calls the same gateway. The CLI invokes `webhooks.web` with a `Request` whose body is the inbound messages, then collects the AI SDK stream from the `Response` into the same JSON array. No HTTP server is bound.
 
 `--schema` prints:
 
@@ -140,6 +140,8 @@ Env:
 | `CHAT_SDK_CLI_BIN` | `tools/chat-sdk-cli/dist/index.mjs` |
 
 Capture resolves the path once. Dispatch uses the sealed path, then checks the digest. An env override after seal does not retarget a running sealed plugin. The override exists so capture and a developer smoke can point at a built file. If the sealed path and the env path differ at dispatch, dispatch refuses. That is the same rule as threetched's "runtime paths changed since seal".
+
+`cargo check` loads every plugin schema from the bridge build script. That script runs in the golden build chroot, which has no Node, and these plugins are not sealed yet. `schema()` therefore uses this declared `chat` contract when capture has not run and the sealed blob is absent. It is the same JSON `--schema` prints. `opblob` still calls `prepare_schema_capture` and refuses to seal if `/usr/local/lib/node-v22.23.5/bin/node` is absent. Dispatch never uses the declared fallback: it reads the sealed descriptor and re-checks the script digest.
 
 Capability ids follow the threetched policy hash so they stay unique without a hand-maintained table:
 
