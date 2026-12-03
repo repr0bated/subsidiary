@@ -66,7 +66,7 @@ const GATEWAY_BASE = `${GATEWAY_ORIGIN}/v1`;
 
 `createOpenAICompatible({ name: "threetched-gateway", baseURL: GATEWAY_BASE })` with no `apiKey`. The `provider` field is required on the request and is not read again.
 
-`ai-sdk-cli` uses `streamText` from `ai` against `gateway.chatModel(model)` and collects `toUIMessageStream()` into an array. The `ai` barrel also imports `@ai-sdk/gateway`, which dynamically requires `@vercel/oidc`. An ESM esbuild bundle cannot emit that require, and this CLI never calls the Vercel gateway, so the bundle aliases `@vercel/oidc` to a local stub that returns no token. The openai-compatible provider is the real package.
+`ai-sdk-cli` uses `streamText` from `ai` against `gateway.chatModel(model)` and collects `toUIMessageStream()` into an array. The `ai` barrel also imports `@ai-sdk/gateway`, which imports the real `@vercel/oidc` package (3.2.0, already in the lockfile). That package calls `require("fs")` and `require("path")`. The esbuild script is ESM, so each `build` script prepends `createRequire(import.meta.url)` and esbuild's `__require` uses it. There is no `oidc-stub.mjs` and no `--alias`. The CLI still does not call the Vercel gateway. The openai-compatible provider is the package that sends the model string.
 
 `chat-sdk-cli` builds a `Chat` with `createWebAdapter` (`userName: "sdk"`, `getUser` returns a fixed local user `{ id: "local" }`, protocol `ai-sdk`, which is also that adapter's default) and `createMemoryState()`. The message handler calls the same gateway. The CLI invokes `webhooks.web` with a `Request` whose body is the inbound messages, then collects the AI SDK stream from the `Response` into the same JSON array. No HTTP server is bound.
 
