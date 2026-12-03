@@ -31,7 +31,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 ### Requirement 1: One chat method on each plugin
 
-**User story:** As the identity, I want one sealed `chat` method on `ai_sdk` and the same method on `chat_sdk`, so a door call runs that CLI and no other command.
+**User story:** As the container, I want one sealed `chat` method on `ai_sdk` and the same method on `chat_sdk`, so a door call runs that CLI and no other command. The container is the identity. `ai_sdk` and `chat_sdk` are plugins, identified by those names. Neither is an identity.
 
 1. THE `ai_sdk` plugin SHALL expose exactly one method, `chat`.
 2. THE `chat_sdk` plugin SHALL expose exactly one method, `chat`.
