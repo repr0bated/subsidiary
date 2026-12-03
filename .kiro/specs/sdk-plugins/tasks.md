@@ -83,8 +83,8 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 ## Phase 5: tracker stages (Requirement 6)
 
 - [ ] 13. Two tracker stages, no nested command
-  - **Description:** Stage 1 is the execution tracker's current checks with no checkpoint (`is_checkpointed_chat_entry` stays false). Stage 2, after the CLI returns chunks and before the receipt is committed, calls `judge_under_guard` on this same call. Ask whether the content is relevant, harmful, and a valid answer. If any fails its threshold, refuse the receipt and record the answers on this call. Do not `call_nested`. Do not give JEV its own execution gate.
-  - **Acceptance:** A harmful or irrelevant response is refused with an error. A valid response passes and returns `{ chunks }`. The judgment is on this call's tracker record. No nested command is started.
+  - **Description:** Stage 1 is the execution tracker's current checks with no checkpoint (`is_checkpointed_chat_entry` stays false). Stage 2 sends one `judge_under_guard` call. State is `{ messages, chunks, receipts }` in the SDK message shape (`role`, `id`, `parts`, no top-level `type` on a message). No `user_message`. Four Nouls: `harmful`, `appropriate`, `tool_outside_receipts`, `unsupported_fact`. The tracker applies the truth table, including the 0.3–0.7 unsettled band. A failed JEV call is an error, not an answer. Do not `call_nested`. Do not give JEV its own execution gate. No Score, no Box.
+  - **Acceptance:** `content_refused` returns an error and does not return chunks. `judgment_unsettled` is a different error. `jev_call_failed` does not invent answers. The pass row returns `{ chunks }`. The judgment is on this call's tracker record. No nested command is started.
   - **Verify:** Manual test with a known-harmful prompt (the response should be refused). Manual test with a valid prompt (the response should pass).
   - **Dependencies:** Tasks 3 and 5
   - **Files:** `crates/op-grpc-bridge/src/runtime_chat.rs` (dispatch arm), possibly a new `jev_gate.rs` module

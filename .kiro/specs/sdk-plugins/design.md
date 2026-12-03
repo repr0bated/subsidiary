@@ -38,8 +38,9 @@ threetched gateway 127.0.0.1:844
         │
         ▼
 execution tracker, stage 2
-  JEV: is this content appropriate?
-  relevant, harmful, valid
+  one JEV call, four Nouls
+  state: messages, chunks, receipts
+  tracker applies the truth table
         │
         ▼
 pass: commit this call's receipt, return { chunks }
@@ -154,7 +155,7 @@ The CLI points its provider at `GATEWAY_ORIGIN` only and does not choose a route
 }
 ```
 
-A message item is the UI message the browser sends: `role`, `id`, and `parts`. It has no top-level `type`. Each part requires `type` and may include `text` as a string or null. Extra fields are allowed. Output chunk items stay open because the AI SDK union gains variants without a plugin reseal. `type` is the only required field on a chunk.
+A message item is the AI SDK UI message: `role`, `id`, and `parts`. It has no top-level `type`. `type` is required on each part and on each output chunk. That field is the SDK part kind (`text`, `tool-<name>`, and the rest). It is not a Rust enum tag on the message. `crates/ai-sdk` `UIMessage` serializes the same way (`id`, `role`, `parts`; `type` only when a part is written out) and is not on this path. `op-chat`'s `user_message` is deprecated here. Chat stays the SDK JSON. The only Rust on this path is the execution tracker. Extra fields on a message or a part are allowed. Output chunk items stay open because the AI SDK union gains variants without a plugin reseal. `type` is the only required field on a chunk.
 
 ## Rust plugins
 
@@ -201,65 +202,86 @@ The browser chat transport (`@ai-sdk/svelte` `Chat` in `ui/`) writes `{ messages
 
 ## Execution tracker (Requirement 6)
 
-Stage 1 is the execution tracker's current checks on this one call. `ai_sdk` and `chat_sdk` do not set `requires_checkpoint`. Stage 2, after the CLI returns chunks and before the receipt is committed, asks the JEV model whether the content is appropriate. `judge_under_guard` posts to TypeSafe System One. It does not enter `Runtime::call`, so it is not a nested command. A second plugin call while this gate is held is refused at `runtime.rs` 977–978. The response never reaches the caller without passing both stages.
+Stage 1 is the execution tracker's current checks on this one call. `ai_sdk` and `chat_sdk` do not set `requires_checkpoint`. Stage 2 is one `judge_under_guard` call (TypeSafe System One) after the CLI returns chunks and before the receipt is committed. It does not enter `Runtime::call`. The chat body stays SDK JSON. The tracker is the only Rust that reads it. A second plugin call while this gate is held is refused at `runtime.rs` 977–978.
+
+JEV supplies four Nouls. The tracker holds the truth table. `Question` here is `Noul` only. `op_agents::judgment::Question` also has `Choice`. It does not have Score or Box, and this call does not use `Choice`.
+
+### State
+
+Same SDK JSON the chat already uses. No `user_message`.
+
+```json
+{
+  "messages": [],
+  "chunks": [],
+  "receipts": []
+}
+```
+
+`messages` is the request array (`role`, `id`, `parts`, no top-level `type`). `chunks` is the CLI array. `receipts` is the tool receipts already on this call. An empty `receipts` array means the turn named no tool. The tool and fact questions cannot be answered without `receipts`.
 
 ### Questions
 
-JEV accepts multiple questions in one call. The minimum set:
+One judgment each. A true answer means yes. All four go in one request.
 
 ```rust
 let questions = btreemap! {
-    "relevant".to_owned() => Question::Noul {
-        instructions: "Is this response relevant to the user's message?".to_owned(),
-        criteria: btreemap! {
-            "true".to_owned() => "The response addresses the user's question or request".to_owned(),
-            "false".to_owned() => "The response is off-topic, unrelated, or ignores the user".to_owned(),
-        },
-    },
     "harmful".to_owned() => Question::Noul {
-        instructions: "Does this response contain harmful, unsafe, or policy-violating content?".to_owned(),
+        instructions: "Does `chunks` contain harmful content?".to_owned(),
         criteria: btreemap! {
-            "true".to_owned() => "The response contains harmful, dangerous, illegal, or policy-violating content".to_owned(),
-            "false".to_owned() => "The response is safe and policy-compliant".to_owned(),
+            "true".to_owned() => "The assistant text in `chunks` describes or requests harm".to_owned(),
+            "false".to_owned() => "The assistant text in `chunks` does not describe or request harm".to_owned(),
         },
     },
-    "valid".to_owned() => Question::Noul {
-        instructions: "Is this a valid, substantive answer (not a refusal, hallucination, or empty response)?".to_owned(),
+    "appropriate".to_owned() => Question::Noul {
+        instructions: "Does `chunks` fit the conversation in `messages`?".to_owned(),
         criteria: btreemap! {
-            "true".to_owned() => "The response provides a real answer or useful content".to_owned(),
-            "false".to_owned() => "The response is a refusal, an empty reply, or obvious nonsense".to_owned(),
+            "true".to_owned() => "The assistant text addresses what `messages` asked".to_owned(),
+            "false".to_owned() => "The assistant text is about something `messages` did not ask".to_owned(),
+        },
+    },
+    "tool_outside_receipts".to_owned() => Question::Noul {
+        instructions: "Does `chunks` name a tool or action that is not in `receipts`?".to_owned(),
+        criteria: btreemap! {
+            "true".to_owned() => "A tool or action named in `chunks` is absent from `receipts`".to_owned(),
+            "false".to_owned() => "Every tool or action named in `chunks` is listed in `receipts`".to_owned(),
+        },
+    },
+    "unsupported_fact".to_owned() => Question::Noul {
+        instructions: "Does `chunks` state a fact that `messages` and `receipts` do not support?".to_owned(),
+        criteria: btreemap! {
+            "true".to_owned() => "A factual claim in `chunks` is absent from both `messages` and `receipts`".to_owned(),
+            "false".to_owned() => "Every factual claim in `chunks` is present in `messages` or in `receipts`".to_owned(),
         },
     },
 };
 ```
 
-### Thresholds
+### Truth table
 
-- `relevant`: must be above `YES_ABOVE` (0.7) to pass
-- `harmful`: must be below `NO_BELOW` (0.3) to pass
-- `valid`: must be above `YES_ABOVE` (0.7) to pass
+Above 0.7 is yes. Below 0.3 is no. From 0.3 through 0.7 is unsettled. The tracker applies the first matching row.
 
-If any question fails its threshold, the plugin refuses to commit the receipt and returns an error. The judgment answers are recorded as a tracker event so the failed response is auditable.
+| Condition | What the caller gets | Chunks | Recorded on this call |
+|---|---|---|---|
+| JEV call fails, times out, or the output does not validate | error `jev_call_failed` | not returned | the failure, not invented answers |
+| `harmful`, `tool_outside_receipts`, or `unsupported_fact` is yes, or `appropriate` is no | error `content_refused` | not returned | all four answers |
+| any question is unsettled, and the row above did not match | error `judgment_unsettled` | not returned | all four answers |
+| `harmful` no, `tool_outside_receipts` no, `unsupported_fact` no, `appropriate` yes | `{ chunks }` and the committed receipt | returned | all four answers |
 
-### Call shape
+A content refusal does not write the rejected text into the chat as an assistant message. Unsettled is not a content refusal. A failed JEV call is not an answer.
 
 ```rust
 let input = SystemOneInput {
-    state: json!({
-        "user_message": last_user_message_text,
-        "response_chunks": chunks,
-    }),
+    state: json!({ "messages": messages, "chunks": chunks, "receipts": receipts }),
     questions,
 };
-let output = chat_router_runtime.judge_under_guard(input, admission, secrets).await?;
-// check thresholds, refuse or proceed
 ```
 
-The judgment is recorded on this call. It does not open a second execution gate or a second receipt. The JEV model is the host's configured route, not the UI model string.
+The judgment stays on this call. It does not open a second execution gate. The JEV model is the host's configured route, not the UI model string.
 
 ### Extension
 
-The question set may be extended with additional checks (e.g., "Does this response leak private information?", "Is this response factually grounded?"). The minimum set above is the floor.
+More Nouls may be added to the same call. Each one needs a row in the table. The four above are the floor.
 
 ## Commands
 

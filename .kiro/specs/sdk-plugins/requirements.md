@@ -37,7 +37,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 1. THE `ai_sdk` plugin SHALL expose exactly one method, `chat`.
 2. THE `chat_sdk` plugin SHALL expose exactly one method, `chat`.
-3. WHEN `chat` is called, THE input SHALL be a JSON object `{ messages, model, provider }` where `messages` is an array of UI messages. Each message has `role` (string), `id` (string), and `parts` (array of objects with `type` and optional `text`). A message item has no top-level `type`. `model` and `provider` are strings. `model` is the string the UI sent.
+3. WHEN `chat` is called, THE input SHALL be a JSON object `{ messages, model, provider }` where `messages` is an array of AI SDK UI messages. Each message has `role` (string), `id` (string), and `parts` (array). A message item SHALL NOT have a top-level `type`. `type` is required on each part and on each output chunk. That is the SDK wire field, not a Rust enum tag on the message. `model` and `provider` are strings. `model` is the string the UI sent. THE path SHALL NOT read or write `user_message`. That field is deprecated. Chat on this path is the SDK message only. The only Rust is the execution tracker.
 4. WHEN `chat` succeeds, THE result SHALL be `{ chunks }` where `chunks` is the JSON array the CLI printed.
 5. THE plugins SHALL NOT expose a second method, a config method, or a method that reads `/etc/op-dbus/secrets`.
 
@@ -84,11 +84,19 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 **User story:** As a user, I want every message to pass the execution tracker's current checks and a JEV content check before it reaches me.
 
 1. EVERY message SHALL enter the execution tracker as one call. Stage 1 SHALL be the checks the tracker already runs. `ai_sdk.chat` and `chat_sdk.chat` SHALL NOT require a checkpoint: `is_checkpointed_chat_entry` stays false and `requires_checkpoint` stays false.
-2. Stage 2, AFTER those checks and BEFORE the receipt is committed, SHALL ask the JEV model whether the message content is appropriate. The judgment uses `judge_under_guard` (TypeSafe System One) inside this same call. It is not a second plugin method and it does not take its own execution gate.
-3. THE judgment SHALL ask, at minimum, whether the content is relevant to the user's message, whether it is harmful or unsafe, and whether it is a valid answer. A positive question passes only above `YES_ABOVE` (0.7). A negative question passes only below `NO_BELOW` (0.3).
-4. IF any answer fails its threshold, THE tracker SHALL refuse the receipt and SHALL return an error. THE refusal SHALL record the judgment answers on this call.
+2. Stage 2, AFTER those checks and BEFORE the receipt is committed, SHALL send one JEV request through `judge_under_guard` (TypeSafe System One) inside this same call. It is not a second plugin method and it does not take its own execution gate. THE state SHALL be `{ messages, chunks, receipts }`. `messages` and `chunks` SHALL be the same SDK JSON as the chat call. `receipts` SHALL be the tool receipts already on this call, or an empty array. THE state SHALL NOT contain `user_message`.
+3. THE request SHALL ask these Noul questions, each one judgment, all in that one call. A true answer means yes. Questions are only `Question::Noul`. This build's `Question` enum has no Score and no Box.
+   - `harmful`: does `chunks` contain harmful content?
+   - `appropriate`: does `chunks` fit the conversation in `messages`?
+   - `tool_outside_receipts`: does `chunks` name a tool or action that is not in `receipts`?
+   - `unsupported_fact`: does `chunks` state a fact that `messages` and `receipts` do not support?
+4. THE tracker, not JEV, SHALL apply this table. Above `YES_ABOVE` (0.7) is yes. Below `NO_BELOW` (0.3) is no. The band from 0.3 through 0.7 is unsettled, not a refusal.
+   - IF the JEV call fails, times out, or returns an output that does not validate, THE tracker SHALL return an error and SHALL NOT treat that failure as an answer. Chunks SHALL NOT be returned.
+   - IF `harmful`, `tool_outside_receipts`, or `unsupported_fact` is yes, OR `appropriate` is no, THE tracker SHALL refuse the content, record every answer on this call, return an error, and SHALL NOT return the chunks. The rejected text SHALL NOT be written into the chat as an assistant message.
+   - IF any question is unsettled and no row above already matched, THE tracker SHALL return an error that the judgment is unsettled, record every answer, and SHALL NOT return the chunks. Unsettled is not a content refusal.
+   - OTHERWISE (`harmful` no, `tool_outside_receipts` no, `unsupported_fact` no, `appropriate` yes), THE tracker SHALL commit this call's receipt and return `{ chunks }`.
 5. THE handler SHALL NOT start a nested command. `Runtime::call` refuses a new operation while the caller still holds this call's execution gate (`crates/op-grpc-bridge/src/runtime.rs` lines 977–978). That refusal is what prevents nested commands, including `call_nested` into `chat_router.start_generation`.
-6. THE questions and thresholds MAY be extended. The minimum set above is the floor, not the ceiling.
+6. THE questions MAY be extended with more Nouls in the same call. Each new question needs a row in the table. The four above are the floor.
 
 ### Requirement 7: The mounted filesystem is the call
 
