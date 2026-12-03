@@ -2,7 +2,7 @@
 
 ## Introduction
 
-Two sealed plugins, `ai_sdk` and `chat_sdk`, each expose one method, `chat`. A call runs a pinned Node 22 CLI. The CLI reads one JSON request and prints `UIMessageChunk[]` as JSON. The model string is the one the caller already set. The gateway frame is the tracker's, on the prepared `/ws/chat` route. Neither CLI nor plugin reads provider config or secrets.
+Two sealed plugins, `ai_sdk` and `chat_sdk`, each expose one method, `chat`. A call runs a pinned Node 22 CLI. The CLI reads one JSON request and prints `UIMessageChunk[]` as JSON. The model string is the one the caller already set. The gateway frame is sent on the prepared `/ws/chat` route. That preparation is the Lungs admission, not a tracker stage. JEV runs outside the tracker. Neither CLI nor plugin reads provider config or secrets.
 
 This spec is the source of truth for the brief at `docs/briefs/sdk-plugins.md`. The spec lives in this product repo. The implementation lives in the `hackathon/kiroween` worktree of `odbus-verified` (`/srv/git/odbus-verified-wt/kiroween`).
 
@@ -25,7 +25,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 - **Provider string**: the `provider` field. It is recorded on the request and is not used to choose a URL or a route.
 - **Gateway**: the threetched (zeroclaw) binary. The installed service is runsv `threetched-gateway` (`/etc/sv/threetched-gateway/run`, `PORT=844`), running `threetched gateway start --config-dir /var/lib/zeroclaw --host 127.0.0.1 --port 844`. It listens on `127.0.0.1:844`. Nothing in this spec uses 8084. The chat surface the bridge uses is the WebSocket `ws://127.0.0.1:844/ws/chat`, not `POST /v1/chat/completions`. The prompt frame is `{"type":"message","content":"<text>"}`. That `type` is the frame kind. It is not a field on the SDK message. The frame is sent only after a one-use route is prepared. A bare connection does not pass that check.
 - **Call surface**: one FUSE method on the identity's mounted 3tchedFS or threetchedFS (`operations/<plugin>/chat/call`). That file is the D-Bus method. It enters `Runtime::call` once. There is no second HTTP API.
-- **Execution tracker**: every message. Two stages on that one call. Stage 1 is the checks the tracker already runs, with no checkpoint. Stage 2 is the JEV model checking that the message content is appropriate. A nested command is refused while this call still holds its execution gate.
+- **Execution tracker**: records every method call. A message is not an execution-rights operation. `ai_sdk.chat` and `chat_sdk.chat` do not set `requires_checkpoint`. The chatbot does not have execution rights, and a message does not use them. Tool calls still require that checkpoint. JEV is outside the tracker.
 - **Chunk**: one AI SDK `UIMessageChunk` object. The CLI prints a JSON array of them. The plugin method returns `{ chunks: <that array> }`.
 - **Pinned script**: the bundled `dist/index.mjs` whose SHA-256 was sealed. Dispatch refuses to run a file with a different digest.
 
@@ -37,7 +37,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 1. THE `ai_sdk` plugin SHALL expose exactly one method, `chat`.
 2. THE `chat_sdk` plugin SHALL expose exactly one method, `chat`.
-3. WHEN `chat` is called, THE input SHALL be a JSON object `{ messages, model, provider }`. There is one message item: `{ role, id, parts }`, with no top-level `type`. `type` is required on each part. `tools/ai-sdk-cli/schema.json` and `tools/chat-sdk-cli/schema.json` SHALL contain that same `messages.items` object. The FUSE request, the chat CLI webhook body, and JEV `messages` SHALL pass that array through unchanged. A rewritten message, including one built from extracted text, is a second shape and SHALL NOT be used. `model` and `provider` are strings. `model` is the string the UI sent. THE path SHALL NOT read or write `user_message`. The only Rust is the execution tracker.
+3. WHEN `chat` is called, THE input SHALL be a JSON object `{ messages, model, provider }`. There is one message item: `{ role, id, parts }`, with no top-level `type`. `type` is required on each part. `tools/ai-sdk-cli/schema.json` and `tools/chat-sdk-cli/schema.json` SHALL contain that same `messages.items` object. The FUSE request, the chat CLI webhook body, and JEV `messages` SHALL pass that array through unchanged. A rewritten message, including one built from extracted text, is a second shape and SHALL NOT be used. `model` and `provider` are strings. `model` is the string the UI sent. THE path SHALL NOT read or write `user_message`. There is no new Rust message type. JEV reads the same SDK JSON outside the tracker.
 4. WHEN `chat` succeeds, THE result SHALL be `{ chunks }` where `chunks` is the JSON array the CLI printed.
 5. THE plugins SHALL NOT expose a second method, a config method, or a method that reads `/etc/op-dbus/secrets`.
 
@@ -79,24 +79,25 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 3. THE implementation SHALL NOT change `fuse_process::run_command` or the FUSE layer.
 4. Completion of this spec SHALL be a passing `cargo check -p op-grpc-bridge -p op-plugins --lib` plus the four CLI checks in the brief. A missing live gateway is not a failure of the empty-message smoke test.
 
-### Requirement 6: Execution tracker, then JEV
+### Requirement 6: A message is not an execution
 
-**User story:** As a user, I want every message to pass the execution tracker's current checks and a JEV content check before it reaches me.
+**User story:** As the chatbot, I do not have execution rights. A message is not a tool execution. Hidden tools and hallucinations are a JEV check outside the tracker. There is no state mutation for the tracker to vectorize.
 
-1. EVERY message SHALL enter the execution tracker as one call. Stage 1 SHALL be the checks the tracker already runs. `ai_sdk.chat` and `chat_sdk.chat` SHALL NOT require a checkpoint: `is_checkpointed_chat_entry` stays false and `requires_checkpoint` stays false.
-2. Stage 2, AFTER those checks and BEFORE the receipt is committed, SHALL send one JEV request through `judge_under_guard` (TypeSafe System One) inside this same call. It is not a second plugin method and it does not take its own execution gate. THE state SHALL be `{ messages, chunks, receipts }`. `messages` and `chunks` SHALL be the same SDK JSON as the chat call. `receipts` SHALL be the tool receipts already on this call, or an empty array. THE state SHALL NOT contain `user_message`.
-3. THE request SHALL ask these Noul questions, each one judgment, all in that one call. A true answer means yes. Questions are only `Question::Noul`. This build's `Question` enum has no Score and no Box.
+1. `ai_sdk.chat` and `chat_sdk.chat` SHALL NOT require an execution checkpoint. `is_checkpointed_chat_entry` stays false and `requires_checkpoint` stays false. A message SHALL NOT use execution rights. Tool calls still require the checkpoint. A tool named only in `chunks` SHALL NOT be admitted as an execution.
+2. THE mounted method still enters `Runtime::call` once, because every method does. That records the call. It does not make the message an execution-rights operation. THE tracker SHALL NOT run JEV. Preflight has no chunks yet. Postflight runs after `checkpoint_receipt_completed` and does not start a provider call (`runtime_checkpoint.rs`).
+3. JEV runs outside the tracker, through `judge_under_guard` (TypeSafe System One), on `{ messages, chunks, receipts }`. It is not a tracker stage and it does not take an execution gate. THE handler, not the tracker, SHALL apply the truth table. `messages` and `chunks` SHALL be the same SDK JSON as the chat call. `receipts` SHALL be the tool receipts already on this call, or an empty array. THE state SHALL NOT contain `user_message`. This message SHALL NOT fold plugin state. The sled ledger vectorizes committed call lines at `finalize_session`. That vector is not the safety check here, because nothing was mutated.
+4. THE request SHALL ask these Noul questions, each one judgment, all in that one call. A true answer means yes. Questions are only `Question::Noul`. This build's `Question` enum has no Score and no Box.
    - `harmful`: does `chunks` contain harmful content?
    - `appropriate`: does `chunks` fit the conversation in `messages`?
    - `tool_outside_receipts`: does `chunks` name a tool or action that is not in `receipts`?
    - `unsupported_fact`: does `chunks` state a fact that `messages` and `receipts` do not support?
-4. THE tracker, not JEV, SHALL apply this table. Above `YES_ABOVE` (0.7) is yes. Below `NO_BELOW` (0.3) is no. The band from 0.3 through 0.7 is unsettled, not a refusal.
-   - IF the JEV call fails, times out, or returns an output that does not validate, THE tracker SHALL return an error and SHALL NOT treat that failure as an answer. Chunks SHALL NOT be returned.
-   - IF `harmful`, `tool_outside_receipts`, or `unsupported_fact` is yes, OR `appropriate` is no, THE tracker SHALL refuse the content, record every answer on this call, return an error, and SHALL NOT return the chunks. The rejected text SHALL NOT be written into the chat as an assistant message.
-   - IF any question is unsettled and no row above already matched, THE tracker SHALL return an error that the judgment is unsettled, record every answer, and SHALL NOT return the chunks. Unsettled is not a content refusal.
-   - OTHERWISE (`harmful` no, `tool_outside_receipts` no, `unsupported_fact` no, `appropriate` yes), THE tracker SHALL commit this call's receipt and return `{ chunks }`.
-5. THE handler SHALL NOT start a nested command. `Runtime::call` refuses a new operation while the caller still holds this call's execution gate (`crates/op-grpc-bridge/src/runtime.rs` lines 977–978). That refusal is what prevents nested commands, including `call_nested` into `chat_router.start_generation`.
-6. THE questions MAY be extended with more Nouls in the same call. Each new question needs a row in the table. The four above are the floor.
+5. THE handler, not the tracker, SHALL apply this table. Above `YES_ABOVE` (0.7) is yes. Below `NO_BELOW` (0.3) is no. The band from 0.3 through 0.7 is unsettled, not a refusal.
+   - IF the JEV call fails, times out, or returns an output that does not validate, THE handler SHALL return an error and SHALL NOT treat that failure as an answer. Chunks SHALL NOT be returned.
+   - IF `harmful`, `tool_outside_receipts`, or `unsupported_fact` is yes, OR `appropriate` is no, THE handler SHALL refuse the content, record every answer, return an error, and SHALL NOT return the chunks. The rejected text SHALL NOT be written into the chat as an assistant message.
+   - IF any question is unsettled and no row above already matched, THE handler SHALL return an error that the judgment is unsettled, record every answer, and SHALL NOT return the chunks. Unsettled is not a content refusal.
+   - OTHERWISE (`harmful` no, `tool_outside_receipts` no, `unsupported_fact` no, `appropriate` yes), THE handler SHALL return `{ chunks }`.
+6. THE handler SHALL NOT start a nested command. `Runtime::call` refuses a new operation while the caller still holds this call's execution gate (`crates/op-grpc-bridge/src/runtime.rs` lines 977–978). That refusal is what prevents nested commands, including `call_nested` into `chat_router.start_generation`.
+7. THE questions MAY be extended with more Nouls in the same call. Each new question needs a row in the table. The four above are the floor.
 
 ### Requirement 7: The mounted filesystem is the call
 
@@ -104,7 +105,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 1. THE browser chat transport SHALL call `chat_sdk.chat` or `ai_sdk.chat` through the mounted 3tchedFS or threetchedFS operation file (`operations/<plugin>/chat/call`). That file is the D-Bus method. It SHALL NOT call `chat_response.submit_turn`.
 2. THE request SHALL contain `messages`, the model string set at the start of the chat, and `provider`.
-3. THE response SHALL be `{ chunks }`, or a tracker refusal from Requirement 6.
+3. THE response SHALL be `{ chunks }`, or a JEV refusal from Requirement 6.
 4. `chat_response.submit_turn` and `generate_pending_turn` SHALL remain in the codebase. They are not the path for these messages. They MAY be removed in a later spec.
 
 ## Success criteria
@@ -132,5 +133,5 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 3. The gateway chat surface is `/ws/chat`. The 405 was `POST /v1/chat/completions`, which that process does not serve. The frame `type` is required there. The SDK message still has no top-level `type`. The CLI does not open the socket. The route is a one-use admission prepared on the pidfd-backed Lungs connection.
 4. Registration is `inventory::submit!` in the plugin file. `default_registry.rs` has no name table to edit. The brief's "register in default_registry" is that `PluginReg`.
 5. `supports(plugin, method)` must return true for `ai_sdk.chat` and `chat_sdk.chat`, or `Runtime::call` never reaches the new arm.
-6. JEV content appropriateness is stage 2 of the same tracker call, through `judge_under_guard`. That function posts to TypeSafe System One. It does not enter `Runtime::call`, so it is not a nested command. The judgment model is the host's configured JEV route, not the UI model string.
-7. `is_checkpointed_chat_entry` returns `false` for `ai_sdk` and `chat_sdk`. Stage 1 is the tracker's current checks with no checkpoint. Nested commands stay prevented by the execution gate at `runtime.rs` 977–978.
+6. JEV runs outside the tracker, through `judge_under_guard`. That function posts to TypeSafe System One. It does not enter `Runtime::call`, so it is not a nested command. The judgment model is the host's configured JEV route, not the UI model string. The handler applies the truth table. The tracker does not.
+7. `is_checkpointed_chat_entry` returns `false` for `ai_sdk` and `chat_sdk`. A message does not require an execution checkpoint. Nested commands stay prevented by the execution gate at `runtime.rs` 977–978.

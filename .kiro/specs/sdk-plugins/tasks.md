@@ -80,11 +80,11 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 - [ ] 12. Same payload through `chat-sdk-cli`
   - **Result:** Not run. Task 11 did not exit 0 and stdout had no text chunks.
 
-## Phase 5: tracker stages (Requirement 6)
+## Phase 5: JEV outside the tracker (Requirement 6)
 
-- [ ] 13. Two tracker stages, no nested command
-  - **Description:** Stage 1 is the execution tracker's current checks with no checkpoint (`is_checkpointed_chat_entry` stays false). Stage 2 sends one `judge_under_guard` call. State is `{ messages, chunks, receipts }` in the SDK message shape (`role`, `id`, `parts`, no top-level `type` on a message). No `user_message`. Four Nouls: `harmful`, `appropriate`, `tool_outside_receipts`, `unsupported_fact`. The tracker applies the truth table, including the 0.3–0.7 unsettled band. A failed JEV call is an error, not an answer. Do not `call_nested`. Do not give JEV its own execution gate. No Score, no Box.
-  - **Acceptance:** `content_refused` returns an error and does not return chunks. `judgment_unsettled` is a different error. `jev_call_failed` does not invent answers. The pass row returns `{ chunks }`. The judgment is on this call's tracker record. No nested command is started.
+- [ ] 13. JEV on the SDK JSON, no execution checkpoint, no nested command
+  - **Description:** `is_checkpointed_chat_entry` stays false and `requires_checkpoint` stays false. A message does not use execution rights. One `judge_under_guard` call runs outside the tracker. State is `{ messages, chunks, receipts }` in the SDK message shape (`role`, `id`, `parts`, no top-level `type` on a message). No `user_message`. Four Nouls: `harmful`, `appropriate`, `tool_outside_receipts`, `unsupported_fact`. The handler applies the truth table, including the 0.3–0.7 unsettled band. A failed JEV call is an error, not an answer. Do not `call_nested`. Do not give JEV its own execution gate. No Score, no Box. Do not fold plugin state.
+  - **Acceptance:** `content_refused` returns an error and does not return chunks. `judgment_unsettled` is a different error. `jev_call_failed` does not invent answers. The pass row returns `{ chunks }`. A tool named only in `chunks` is not admitted as an execution. No nested command is started.
   - **Verify:** Manual test with a known-harmful prompt (the response should be refused). Manual test with a valid prompt (the response should pass).
   - **Dependencies:** Tasks 3 and 5
   - **Files:** `crates/op-grpc-bridge/src/runtime_chat.rs` (dispatch arm), possibly a new `jev_gate.rs` module
@@ -107,7 +107,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Scope:** S
 
 ### Checkpoint: end to end
-- [ ] The mounted `operations/chat_sdk/chat/call` file is the one call. Tracker stage 1 has no checkpoint. Stage 2 is JEV. The response appears in the UI.
+- [ ] The mounted `operations/chat_sdk/chat/call` file is the one call. It does not require an execution checkpoint. JEV runs outside the tracker. The response appears in the UI.
 - [ ] A harmful prompt is refused by JEV on that same call, before it reaches the UI
 - [ ] No nested command is started
 
