@@ -6,7 +6,7 @@ The UI sets a model string once at the start of the chat and gets a receipt. Lat
 
 Every message is one FUSE method on the identity's mounted 3tchedFS or threetchedFS (`operations/ai_sdk/chat/call` or `operations/chat_sdk/chat/call`). That file is the D-Bus method and enters `Runtime::call` once. The plugin checks the sealed script digest, then `run_command` runs Node on the bundled CLI. The CLI does not open the gateway. The prompt frame is sent on the prepared one-use `/ws/chat` route. That preparation is the Lungs admission, not a tracker stage.
 
-A message is not an execution-rights operation. The chatbot does not have execution rights, and this call does not use them: `is_checkpointed_chat_entry` stays false and `requires_checkpoint` stays false. Tool calls still require that checkpoint. A tool named only in the returned text is not admitted as an execution. The mounted method is still one `Runtime::call`, because every method is. That records the call. It does not run JEV. JEV runs outside the tracker, on `{ messages, chunks, receipts }`, and the handler applies the truth table. This message does not fold plugin state, so the sled vector is not the safety check. The handler does not start a nested command. `Runtime::call` refuses a new operation while this call still holds its execution gate (`runtime.rs` 977–978), which is what prevents nested commands, including `call_nested` into `chat_router.start_generation`.
+A message is not an execution-rights operation. The chatbot does not have execution rights, and this call does not use them: `is_checkpointed_chat_entry` stays false and `requires_checkpoint` stays false. Tool calls still require that checkpoint. A tool named only in the returned text is not admitted as an execution. The mounted method is still one `Runtime::call`, because every method is. That call still passes `reserve`, `checkpoint_target`, `Checking`, preflight, `ReadyForAdmission`, the effect, `ReceiptCompleted`, and postflight. JEV does not replace any of those. After the CLI returns chunks, the chat arm calls `jev::dispatch` in-process and applies the truth table. That is not `call_nested` and not `judge_under_guard`. The D-Bus method `jev.judge` remains the door for other callers. A pass returns `{ chunks }`, `call_owned` builds the `SledEntry`, and `ReceiptCompleted` appends it. `finalize_session` vectorizes that identity ledger once and then clears it. Personal-mode calls, personal namespaces, and soul writes are excluded and are not vectorized. The handler does not start a nested command. `Runtime::call` refuses a new operation while this call still holds its execution gate (`runtime.rs` 977–978).
 
 ```
 UI sets the model string once
@@ -19,9 +19,9 @@ UI sets the model string once
   { messages, model, provider }
         │
         ▼
-Runtime::call records the method
+Runtime::call
+  reserve, checkpoint_target, Checking, preflight, ReadyForAdmission
   no execution checkpoint
-  a message does not use execution rights
   nested commands refused (runtime.rs 977–978)
         │
         ▼
@@ -38,15 +38,19 @@ prepared /ws/chat frame, not a tracker stage
   CLI stdout: UIMessageChunk[]
         │
         ▼
-JEV, outside the tracker
-  one judge_under_guard call, four Nouls
-  state: messages, chunks, receipts
-  the handler applies the truth table
-  no plugin-state mutation, so nothing new to vectorize
+in-process jev::dispatch
+  not call_nested, not judge_under_guard
+  tools/jev-cli posts to api.typesafe.ai/v1/systemone
+  model jev-latest
+  key file typesafe-api-key, jeremy user ACL
+  input { state, questions }
+  script failure is before_effect, chunks not returned
         │
         ▼
-pass: return { chunks }
-fail: record the judgment, return error
+chat handler applies the truth table
+  pass: return { chunks }
+  content refusal or unsettled: before_effect, chunks not returned
+  the D-Bus jev.judge method still stores { model, answers } on its own receipt
 ```
 
 These plugins are a new backend arm, same place as `"threetched"`. The browser calls the mounted operation file (see Call surface). `chat_response.submit_turn` and `generate_pending_turn` are not this path.
@@ -202,11 +206,11 @@ The browser chat transport (`@ai-sdk/svelte` `Chat` in `ui/`) writes `{ messages
 
 `submit_turn` and `generate_pending_turn` remain in the codebase. Nothing here edits them.
 
-## JEV outside the tracker (Requirement 6)
+## JEV plugin (Requirement 6)
 
-A message is not an execution-rights operation. `ai_sdk` and `chat_sdk` do not set `requires_checkpoint`. The chatbot does not have execution rights. Tool calls still need the checkpoint, so a tool named only in `chunks` is not admitted. The mounted method is still recorded by `Runtime::call`. The tracker does not run JEV. Preflight has no chunks. Postflight is after `checkpoint_receipt_completed` and does not start a provider call.
+A message is not an execution-rights operation. `ai_sdk` and `chat_sdk` do not set `requires_checkpoint`. The chatbot does not have execution rights. Tool calls still need the checkpoint, so a tool named only in `chunks` is not admitted. The mounted chat method still passes the plain tracker checks. Those checks do not apply the JEV table.
 
-One `judge_under_guard` call (TypeSafe System One) runs outside the tracker, after the chunks exist. It does not enter `Runtime::call` and it does not take an execution gate. The chat body stays SDK JSON. The handler applies the truth table. This message does not fold plugin state. `finalize_session` vectorizes committed call lines; that vector is not the safety check here, because nothing was mutated. A second plugin call while this gate is held is refused at `runtime.rs` 977–978.
+`jev.judge` is a separate D-Bus method. The pinned script `tools/jev-cli/index.mjs` POSTs to `https://api.typesafe.ai/v1/systemone` with model `jev-latest`. The fetch aborts after 120 seconds, the same bound as `zcall ask`. A timeout exits non-zero with empty stdout. The chat handler refuses before that POST when the judgment request exceeds `MAX_JUDGMENT_STATE_BYTES` (64 KiB). It does not trim `messages`. It reads `/etc/op-dbus/secrets/typesafe-api-key` and does not receive the key as an argument. The secrets directory stays mode 0700. `jeremy` has a user ACL: execute on the directory, read on this file. `chpst -u jeremy:jeremy` drops `opdbus-secrets`, so the group bit on the file is not the access this process uses. Sibling secrets stay unreachable, and the directory is not listable. Success on the D-Bus method returns `{ model, answers }`, and that result is that call's `ReceiptCompleted` line. A script failure is `RuntimeError::before_effect`, which the tracker records as `method_failed_before_effect`, not `method_outcome_unknown`. No answers are invented. The plugin does not apply the chat truth table. The chat arm calls `jev::dispatch` in-process after the chunks exist and applies the table there. `call_nested` into `jev.judge` stays refused (`runtime.rs` 977–978) while the chat call holds the gate. Other callers use the D-Bus method. `judge_under_guard` is not this path.
 
 JEV supplies four Nouls. The handler holds the truth table. `Question` here is `Noul` only. `op_agents::judgment::Question` also has `Choice`. It does not have Score or Box, and this call does not use `Choice`.
 
@@ -263,14 +267,14 @@ let questions = btreemap! {
 
 ### Truth table
 
-Above 0.7 is yes. Below 0.3 is no. From 0.3 through 0.7 is unsettled. The handler applies the first matching row. The tracker does not.
+Above 0.7 is yes. Below 0.3 is no. From 0.3 through 0.7 is unsettled. The handler applies the first matching row. The tracker does not. The runtime rewrites every dispatch error that is not a clean before-effect into `method_outcome_unknown`, so the chat arm returns `RuntimeError::before_effect` for the first three rows. The transport message for those rows is `method_failed_before_effect`.
 
-| Condition | What the caller gets | Chunks | Recorded on this call |
+| Condition | What the caller gets | Chunks | Where the answers live |
 |---|---|---|---|
-| JEV call fails, times out, or the output does not validate | error `jev_call_failed` | not returned | the failure, not invented answers |
-| `harmful`, `tool_outside_receipts`, or `unsupported_fact` is yes, or `appropriate` is no | error `content_refused` | not returned | all four answers |
-| any question is unsettled, and the row above did not match | error `judgment_unsettled` | not returned | all four answers |
-| `harmful` no, `tool_outside_receipts` no, `unsupported_fact` no, `appropriate` yes | `{ chunks }` and the committed receipt | returned | all four answers |
+| `jev.judge` fails before a valid `{ model, answers }` | `method_failed_before_effect` | not returned by chat | no invented answers; not `method_outcome_unknown` |
+| `harmful`, `tool_outside_receipts`, or `unsupported_fact` is yes, or `appropriate` is no | caller refuses the content | not returned | the four answers are the `jev.judge` receipt |
+| any question is unsettled, and the row above did not match | caller reports unsettled | not returned | the four answers are the `jev.judge` receipt |
+| `harmful` no, `tool_outside_receipts` no, `unsupported_fact` no, `appropriate` yes | caller returns `{ chunks }` | returned | the four answers are the `jev.judge` receipt |
 
 A content refusal does not write the rejected text into the chat as an assistant message. Unsettled is not a content refusal. A failed JEV call is not an answer.
 
@@ -281,7 +285,7 @@ let input = SystemOneInput {
 };
 ```
 
-The judgment stays on this call. It does not open a second execution gate. The JEV model is the host's configured route, not the UI model string.
+The judgment on the chat path is the in-process `jev::dispatch`. It is not nested under chat. The model is `jev-latest` in the script, not the UI model string. On a pass the chat result is `{ chunks }` only. Content refusal, an unsettled judgment, and a script failure all return `RuntimeError::before_effect` from the chat arm, so the transport message is `method_failed_before_effect` and the chunks are not returned. The handler logs the four noul values on a refusal or an unsettled judgment. It does not write them into the chat result.
 
 ### Extension
 

@@ -80,12 +80,12 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 - [ ] 12. Same payload through `chat-sdk-cli`
   - **Result:** Not run. Task 11 did not exit 0 and stdout had no text chunks.
 
-## Phase 5: JEV outside the tracker (Requirement 6)
+## Phase 5: `jev` plugin (Requirement 6)
 
-- [ ] 13. JEV on the SDK JSON, no execution checkpoint, no nested command
-  - **Description:** `is_checkpointed_chat_entry` stays false and `requires_checkpoint` stays false. A message does not use execution rights. One `judge_under_guard` call runs outside the tracker. State is `{ messages, chunks, receipts }` in the SDK message shape (`role`, `id`, `parts`, no top-level `type` on a message). No `user_message`. Four Nouls: `harmful`, `appropriate`, `tool_outside_receipts`, `unsupported_fact`. The handler applies the truth table, including the 0.3–0.7 unsettled band. A failed JEV call is an error, not an answer. Do not `call_nested`. Do not give JEV its own execution gate. No Score, no Box. Do not fold plugin state.
-  - **Acceptance:** `content_refused` returns an error and does not return chunks. `judgment_unsettled` is a different error. `jev_call_failed` does not invent answers. The pass row returns `{ chunks }`. A tool named only in `chunks` is not admitted as an execution. No nested command is started.
-  - **Verify:** Manual test with a known-harmful prompt (the response should be refused). Manual test with a valid prompt (the response should pass).
+- [ ] 13. `jev.judge` D-Bus method and the TypeSafe script
+  - **Description:** One plugin, `jev`, one method, `judge`. The pinned script is `tools/jev-cli/index.mjs`. It POSTs `{ model: "jev-latest", state, questions }` to `https://api.typesafe.ai/v1/systemone`. The key is the file `/etc/op-dbus/secrets/typesafe-api-key`, never an argument and never printed. Success stdout is `{ model, answers }`. A missing key or a non-200 exits non-zero with empty stdout. Dispatch maps that failure to `RuntimeError::before_effect`. Do not call `judge_under_guard`. Do not `call_nested` from `ai_sdk.chat` or `chat_sdk.chat`. After chunks exist, those arms call `jev::dispatch` in-process with the sealed jev example and apply the truth table. A missing key, a script failure, a content refusal, or an unsettled judgment is `RuntimeError::before_effect` on that same chat call, and the chunks are not returned. The key file is mode 0640 group `opdbus-secrets`. `jeremy` has a user ACL to read it. The secrets directory stays mode 0700 with a user execute ACL, so the process can open that path and cannot list the directory. Withhold the plugin from seal until Node is staged, same as the other CLIs.
+  - **Acceptance:** `--schema` prints JSON and exits 0. A request with no key file exits non-zero, prints nothing on stdout, and does not print a key. `supports` admits only `judge`.
+  - **Verify:** After deployment, not before. One `jev.judge` call with a known state returns `{ model, answers }`. A missing key file is `method_failed_before_effect`.
   - **Dependencies:** Tasks 3 and 5
   - **Files:** `crates/op-grpc-bridge/src/runtime_chat.rs` (dispatch arm), possibly a new `jev_gate.rs` module
   - **Scope:** L
@@ -107,7 +107,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Scope:** S
 
 ### Checkpoint: end to end
-- [ ] The mounted `operations/chat_sdk/chat/call` file is the one call. It does not require an execution checkpoint. JEV runs outside the tracker. The response appears in the UI.
+- [ ] The mounted `operations/chat_sdk/chat/call` file is the one call. It does not require an execution checkpoint. The tracker checks still run, and JEV runs in addition on that same call. A passing non-personal response is on the sled ledger. Personal chat is not vectorized. The response appears in the UI.
 - [ ] A harmful prompt is refused by JEV on that same call, before it reaches the UI
 - [ ] No nested command is started
 
