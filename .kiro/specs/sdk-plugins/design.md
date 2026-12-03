@@ -2,37 +2,51 @@
 
 ## Overview
 
-The picker writes a model string. A later door call to `ai_sdk.chat` or `chat_sdk.chat` carries that string. The plugin checks the sealed script digest, then `run_command` runs Node on the bundled CLI. The CLI talks only to the threetched gateway at `http://127.0.0.1:844` and prints chunks. The CLI does not construct the model route; threetched handles that internally. Before the receipt is committed, JEV validates the response.
+The UI sets a model string once at the start of the chat and gets a receipt. Later messages carry that same string. There is no backend picker and no `chat_router.SetSelection` on this path. Model and mode selection are out of scope. The threetched gateway's configured starting value is what replaces a picker.
+
+Every message is one FUSE method on the identity's mounted 3tchedFS or threetchedFS (`operations/ai_sdk/chat/call` or `operations/chat_sdk/chat/call`). That file is the D-Bus method and enters `Runtime::call` once. The plugin checks the sealed script digest, then `run_command` runs Node on the bundled CLI. The CLI sends the model string to the threetched (zeroclaw) gateway on `127.0.0.1:844` and does not construct a route path. The gateway owns routing.
+
+The execution tracker has two stages on that one call. Stage 1 is the checks it already runs, with no checkpoint (`is_checkpointed_chat_entry` stays false). Stage 2 asks the JEV model whether the message content is appropriate, then the receipt is committed or refused. The handler does not start a nested command. `Runtime::call` refuses a new operation while this call still holds its execution gate (`runtime.rs` 977–978), which is what prevents nested commands, including `call_nested` into `chat_router.start_generation`.
 
 ```
-picker
-  chat_router.SetSelection { provider, model }     model is a string
+UI sets the model string once
+  one call, one receipt
         │
         ▼
-browser (door CallMethod)
-  chat_sdk.chat
+3tchedFS or threetchedFS
+  operations/<plugin>/chat/call
+  FUSE file = D-Bus method = one Runtime::call
   { messages, model, provider }
         │
         ▼
-runtime_chat::supports → runtime_chat dispatch arm
+execution tracker, stage 1
+  the checks it already runs
+  no checkpoint
+  nested commands refused (runtime.rs 977–978)
+        │
+        ▼
+runtime_chat dispatch
   re-hash dist/index.mjs, refuse on mismatch
   argv: node <script> <request-json>
   _3tched_fs::fuse_process::run_command
         │
         ▼
-CLI stdout: UIMessageChunk[]
+threetched gateway 127.0.0.1:844
+  model string unchanged
+  gateway owns the route
+  CLI stdout: UIMessageChunk[]
         │
         ▼
-JEV judgment (before commit)
-  questions: relevant? harmful? valid?
-  refuse if any answer fails threshold
+execution tracker, stage 2
+  JEV: is this content appropriate?
+  relevant, harmful, valid
         │
         ▼
-pass: commit receipt, return { chunks }
-fail: record refusal, return error
+pass: commit this call's receipt, return { chunks }
+fail: record the judgment on this call, return error
 ```
 
-These plugins are a new backend arm, same place as `"threetched"`. The browser calls `chat_sdk.chat` directly (see Browser transport). `chat_response.submit_turn` and `generate_pending_turn` are deprecated as the primary chat flow.
+These plugins are a new backend arm, same place as `"threetched"`. The browser calls the mounted operation file (see Call surface). `chat_response.submit_turn` and `generate_pending_turn` are not this path.
 
 ## Why argv exists beside stdin
 
@@ -72,7 +86,7 @@ const GATEWAY_ORIGIN = "http://127.0.0.1:844";
 // else call the gateway with { model } and write JSON.stringify(chunks)
 ```
 
-The CLI points its provider at `GATEWAY_ORIGIN` only and does not choose a route path such as `/v1/chat/completions`. The route the gateway accepts is threetched's concern (see the open item on task 11). No `apiKey`. The `provider` field is required on the request and is not read again. The `model` string is the one the UI sent. The CLI does not look up a model.
+The CLI points its provider at `GATEWAY_ORIGIN` only and does not choose a route path such as `/v1/chat/completions`. A POST to that path returned HTTP 405 (`Allow: GET, HEAD`) on 2026-12-03. That path was the CLI constructing a route. The gateway on `127.0.0.1:844` owns the route. No `apiKey`. The `provider` field is required on the request and is not read again. The `model` string is the one the UI set at the start of the chat. The CLI does not look up a model.
 
 `/etc/runit/sv/threetched/run` does not exist on this host. The gateway is the threetched (zeroclaw) binary. The installed service is `/etc/sv/threetched-gateway/run` (enabled from `/etc/runit/runsvdir/default/threetched-gateway`). That script sets `HOST=127.0.0.1` and `PORT=844`, then runs `threetched gateway start --host 127.0.0.1 --port 844`. The origin stays `http://127.0.0.1:844`. It is not 8084.
 
@@ -179,15 +193,15 @@ Capability ids follow the threetched policy hash so they stay unique without a h
 
 Same for `chat_sdk`, with the method name `chat` as the hashed bytes.
 
-## Browser transport (Requirement 7)
+## Call surface (Requirement 7)
 
-The browser chat transport (`@ai-sdk/svelte` `Chat` in `ui/`) sends `{ messages, model, provider }` to `chat_sdk.chat` through the door, using the model and provider the picker set via `chat_router.SetSelection`. It does not call `chat_response.submit_turn`. The result `{ chunks }` is returned to the browser and fed to the `Chat` as UI message chunks. The UI reaches the backend only through the door and FUSE call files; this spec adds no HTTP client, no polling, and no second path.
+The browser chat transport (`@ai-sdk/svelte` `Chat` in `ui/`) writes `{ messages, model, provider }` to the mounted operation file `operations/chat_sdk/chat/call` (or `ai_sdk`). That file is the D-Bus method. The model string is the one set once at the start of the chat, not a `chat_router.SetSelection`. The transport does not call `chat_response.submit_turn`. The result `{ chunks }` is fed to the `Chat` as UI message chunks. This spec adds no HTTP client, no polling, no picker, and no nested command.
 
-`submit_turn` and `generate_pending_turn` remain in the codebase and may be removed in a later spec. Nothing here edits them.
+`submit_turn` and `generate_pending_turn` remain in the codebase. Nothing here edits them.
 
-## JEV response validation (Requirement 6)
+## Execution tracker (Requirement 6)
 
-After the CLI returns chunks and before the tracker commits the receipt, the dispatch arm calls JEV to validate the response. This is a synchronous gate: the response never reaches the caller without passing judgment.
+Stage 1 is the execution tracker's current checks on this one call. `ai_sdk` and `chat_sdk` do not set `requires_checkpoint`. Stage 2, after the CLI returns chunks and before the receipt is committed, asks the JEV model whether the content is appropriate. `judge_under_guard` posts to TypeSafe System One. It does not enter `Runtime::call`, so it is not a nested command. A second plugin call while this gate is held is refused at `runtime.rs` 977–978. The response never reaches the caller without passing both stages.
 
 ### Questions
 
@@ -241,7 +255,7 @@ let output = chat_router_runtime.judge_under_guard(input, admission, secrets).aw
 // check thresholds, refuse or proceed
 ```
 
-The JEV call is itself a tracked call with its own receipt. The judgment model is configured by the host (the approved JEV route), not selected by the caller.
+The judgment is recorded on this call. It does not open a second execution gate or a second receipt. The JEV model is the host's configured route, not the UI model string.
 
 ### Extension
 

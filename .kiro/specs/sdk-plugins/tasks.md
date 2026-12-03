@@ -65,7 +65,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 ## Phase 4: message shape, subids, and a real gateway call
 
 - [x] 6. Gateway port
-  - **Result:** `/etc/runit/sv/threetched/run` is absent. `/etc/sv/threetched-gateway/run` sets `PORT=844`. The CLI used `http://127.0.0.1:844/v1` at the time; requirements now fix only the origin. That is the port, not a working chat route. See the open blocker on task 11. Not 8084.
+  - **Result:** `/etc/runit/sv/threetched/run` is absent. `/etc/sv/threetched-gateway/run` sets `PORT=844` and starts `threetched gateway start` on `127.0.0.1:844`. That port is the gateway. Not 8084. The CLI must not append a route path.
 - [x] 7. UI message input
   - **Result:** `schema.json` message items require `role`, `id`, and `parts`. No top-level `type` on a message. Both CLIs rebuilt; `--schema` matched the files (exit 0).
 - [x] 8. OSCAL method subids
@@ -76,15 +76,15 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Result:** `npm run build` exited 0 in both tool directories. `dist/` is gitignored.
 - [x] 11. Real `ai-sdk-cli` message
   - **Result:** Exit 1. Stdout 0 bytes. Stderr ends with `An error occurred.` POST `http://127.0.0.1:844/v1/chat/completions` returned 405, `Allow: GET, HEAD`, with browser CSP headers. Model string sent: `glm-5.3-flash`.
-  - **Open blocker (requirements changed: the CLI must not construct the model route, threetched handles it internally, so the hard-coded `/v1/chat/completions` path is itself out of line and must be revisited):** The CLI posts an OpenAI chat-completions path. `crates/op-grpc-bridge/src/chat_router_runtime.rs` uses the same host (`DEFAULT_ENDPOINT` is `http://127.0.0.1:844`) and does not call `/v1/chat/completions`. Its calls are `/api/config*`, `/api/events`, `/health`, and `POST {endpoint}/a2a/{agent_alias}` with JSON-RPC `message/send` (line 1937). `chat_under_guard` (lines 1916–1931) refuses a provider or a non-empty model that differs from chat_router's current selection. The 405 is that unknown path, not a wrong port. No CLI rerun can pass until an endpoint is chosen: an OpenAI-compatible route on the gateway, the CLIs posting to `/a2a/<alias>` (still subject to that selection guard), or another path. Not chosen.
+  - **Superseded:** the 405 was the CLI constructing `/v1/chat/completions`. The gateway on `127.0.0.1:844` owns the route. The replacement is not `call_nested` into `chat_router.start_generation`: `Runtime::call` refuses a new operation while the caller holds an execution gate (`runtime.rs` 977–978), which prevents nested commands. The model is the UI string, set once. Tracker stage 1 has no checkpoint. Tracker stage 2 is JEV content appropriateness on this same call.
 - [ ] 12. Same payload through `chat-sdk-cli`
   - **Result:** Not run. Task 11 did not exit 0 and stdout had no text chunks.
 
-## Phase 5: JEV response validation (Requirement 6)
+## Phase 5: tracker stages (Requirement 6)
 
-- [ ] 13. Add JEV judgment gate to dispatch
-  - **Description:** After the CLI returns chunks and before the receipt is committed, call `judge_under_guard` with the response. Ask the three minimum questions (relevant, harmful, valid). If any fails its threshold, refuse the response and return an error. Record the judgment answers as a tracker event.
-  - **Acceptance:** A harmful or irrelevant response is refused with an error. A valid response passes and returns `{ chunks }`. The JEV call has its own receipt.
+- [ ] 13. Two tracker stages, no nested command
+  - **Description:** Stage 1 is the execution tracker's current checks with no checkpoint (`is_checkpointed_chat_entry` stays false). Stage 2, after the CLI returns chunks and before the receipt is committed, calls `judge_under_guard` on this same call. Ask whether the content is relevant, harmful, and a valid answer. If any fails its threshold, refuse the receipt and record the answers on this call. Do not `call_nested`. Do not give JEV its own execution gate.
+  - **Acceptance:** A harmful or irrelevant response is refused with an error. A valid response passes and returns `{ chunks }`. The judgment is on this call's tracker record. No nested command is started.
   - **Verify:** Manual test with a known-harmful prompt (the response should be refused). Manual test with a valid prompt (the response should pass).
   - **Dependencies:** Tasks 3 and 5
   - **Files:** `crates/op-grpc-bridge/src/runtime_chat.rs` (dispatch arm), possibly a new `jev_gate.rs` module
@@ -92,9 +92,9 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 
 ## Phase 6: browser transport (Requirement 7)
 
-- [ ] 14. Browser chat transport calls `chat_sdk.chat`
-  - **Description:** In `ui/`, the chat transport sends `{ messages, model, provider }` (as set by the picker) to `chat_sdk.chat` through the door and feeds the returned `{ chunks }` to the `Chat`. It no longer calls `chat_response.submit_turn`.
-  - **Acceptance:** No call to `submit_turn` or `generate_pending_turn` from the transport. Model and provider come from the picker selection unchanged. No HTTP client, polling, or schema copy added.
+- [ ] 14. Browser chat transport calls the mounted operation file
+  - **Description:** In `ui/`, the chat transport writes `{ messages, model, provider }` to `operations/chat_sdk/chat/call` on the mounted 3tchedFS or threetchedFS and feeds the returned `{ chunks }` to the `Chat`. The model string is the one set once at the start of the chat. It does not call `chat_response.submit_turn` or `chat_router.SetSelection`.
+  - **Acceptance:** No call to `submit_turn` or `generate_pending_turn` from the transport. No backend picker. No HTTP client, polling, or schema copy added.
   - **Verify:** `svelte-check` and `npm run build` in `ui/` exit 0; `rg submit_turn ui/` finds no transport use.
   - **Dependencies:** Tasks 5 and 13 (JEV gate must be in place for validated responses)
   - **Files:** the chat transport in `ui/`
@@ -107,9 +107,10 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Scope:** S
 
 ### Checkpoint: end to end
-- [ ] Browser sends a message, `chat_sdk.chat` is called, JEV validates, response appears in UI
-- [ ] A harmful prompt is refused by JEV before reaching the UI
+- [ ] The mounted `operations/chat_sdk/chat/call` file is the one call. Tracker stage 1 has no checkpoint. Stage 2 is JEV. The response appears in the UI.
+- [ ] A harmful prompt is refused by JEV on that same call, before it reaches the UI
+- [ ] No nested command is started
 
 ## Out of scope for these tasks
 
-Do not remove or change the behavior of `submit_turn` or `generate_pending_turn`. Do not edit `fuse_process.rs`. Do not seal or deploy.
+Do not remove or change the behavior of `submit_turn` or `generate_pending_turn`. Do not edit `fuse_process.rs`. Do not `call_nested`. Do not seal or deploy.

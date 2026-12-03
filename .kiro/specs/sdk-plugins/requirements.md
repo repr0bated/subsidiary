@@ -21,9 +21,11 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 ## Glossary
 
-- **Model string**: the `model` field on the request. It is opaque text. The picker sets it with `chat_router.SetSelection`. This feature does not parse, map, or default it.
-- **Provider string**: the `provider` field. It is recorded on the request and is not used to choose a URL.
-- **Gateway**: `http://127.0.0.1:844`. The threetched gateway (zeroclaw binary, `/etc/sv/threetched-gateway/run`). The CLI does not construct the model route; threetched handles that internally. No other host is allowed.
+- **Model string**: the `model` field on the request. It is opaque text the UI set once at the start of the chat. That set is one call and its receipt. Later messages in the chat carry the same string. This feature does not parse, map, or default it, and it does not call `chat_router.SetSelection`. Model and mode selection are out of scope.
+- **Provider string**: the `provider` field. It is recorded on the request and is not used to choose a URL or a route.
+- **Gateway**: the threetched (zeroclaw) binary. The installed service is runsv `threetched-gateway` (`/etc/sv/threetched-gateway/run`, `PORT=844`), running `threetched gateway start --config-dir /var/lib/zeroclaw --host 127.0.0.1 --port 844`. It listens on `127.0.0.1:844`. Nothing in this spec uses 8084. The CLI sends the model string to that process and does not construct a route path. The gateway owns routing. Its configured starting value is what replaces a backend picker.
+- **Call surface**: one FUSE method on the identity's mounted 3tchedFS or threetchedFS (`operations/<plugin>/chat/call`). That file is the D-Bus method. It enters `Runtime::call` once. There is no second HTTP API.
+- **Execution tracker**: every message. Two stages on that one call. Stage 1 is the checks the tracker already runs, with no checkpoint. Stage 2 is the JEV model checking that the message content is appropriate. A nested command is refused while this call still holds its execution gate.
 - **Chunk**: one AI SDK `UIMessageChunk` object. The CLI prints a JSON array of them. The plugin method returns `{ chunks: <that array> }`.
 - **Pinned script**: the bundled `dist/index.mjs` whose SHA-256 was sealed. Dispatch refuses to run a file with a different digest.
 
@@ -31,7 +33,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 ### Requirement 1: One chat method on each plugin
 
-**User story:** As the container, I want one sealed `chat` method on `ai_sdk` and the same method on `chat_sdk`, so a door call runs that CLI and no other command. The container is the identity. `ai_sdk` and `chat_sdk` are plugins, identified by those names. Neither is an identity.
+**User story:** As the container, I want one sealed `chat` method on `ai_sdk` and the same method on `chat_sdk`, so one FUSE call runs that CLI and no other command. The container is the identity. `ai_sdk` and `chat_sdk` are plugins, identified by those names. Neither is an identity. The call is the mounted 3tchedFS or threetchedFS operation file, which is the D-Bus method.
 
 1. THE `ai_sdk` plugin SHALL expose exactly one method, `chat`.
 2. THE `chat_sdk` plugin SHALL expose exactly one method, `chat`.
@@ -47,7 +49,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 2. WHEN the CLI receives a request, THE CLI SHALL read one JSON object and print a JSON array of chunks to stdout, then exit 0.
 3. THE request MAY arrive on stdin, or as exactly one argv string. THE CLI SHALL refuse a request that is present both on stdin and as argv.
 4. WHEN `messages` is empty, THE CLI SHALL print `[]` and exit 0 without calling the gateway.
-5. WHEN `messages` is not empty, THE CLI SHALL call the gateway with the caller-supplied `model` string and print the resulting chunks.
+5. WHEN `messages` is not empty, THE CLI SHALL send the caller-supplied `model` string to the threetched gateway on `127.0.0.1:844` and print the resulting chunks. THE CLI SHALL NOT construct a route path.
 6. IF the CLI cannot parse the request, or the gateway call fails, THEN THE CLI SHALL exit non-zero and SHALL NOT print a chunk array on stdout.
 7. THE CLI SHALL NOT read environment variables for API keys, and SHALL NOT read or write `/etc/op-dbus/secrets`.
 
@@ -63,12 +65,12 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 ### Requirement 4: Model string flow
 
-**User story:** As a user, I want the string I picked to be the string the CLI sends, with no second lookup.
+**User story:** As a user, I want the string I set at the start of the chat to be the string the gateway receives, with no backend picker.
 
-1. THE picker SHALL remain the only writer of the selected model, through `chat_router.SetSelection`.
-2. THE caller of `ai_sdk.chat` or `chat_sdk.chat` SHALL put that string in `model` and the selected provider id in `provider`.
-3. THE CLI SHALL send `model` to the gateway unchanged and SHALL NOT open provider config, the picker, or Cozo.
-4. THE `provider` string SHALL NOT select a different gateway. Every call uses `http://127.0.0.1:844`.
+1. THE UI SHALL set the model string once at the start of the chat. THAT call SHALL return a receipt. Later messages in the same chat SHALL carry that same string.
+2. THE backend SHALL NOT run a picker and SHALL NOT call `chat_router.SetSelection` for this feature. Model and mode selection are out of scope. The gateway's configured starting value is what replaces a backend picker.
+3. THE CLI SHALL send `model` to the gateway unchanged and SHALL NOT open provider config, a picker, or Cozo, and SHALL NOT choose a route path.
+4. THE `provider` string SHALL NOT select a different gateway. The gateway is the threetched binary on `127.0.0.1:844`.
 
 ### Requirement 5: No secrets and no live release
 
@@ -77,28 +79,25 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 3. THE implementation SHALL NOT change `fuse_process::run_command` or the FUSE layer.
 4. Completion of this spec SHALL be a passing `cargo check -p op-grpc-bridge -p op-plugins --lib` plus the four CLI checks in the brief. A missing live gateway is not a failure of the empty-message smoke test.
 
-### Requirement 6: JEV response validation
+### Requirement 6: Execution tracker, then JEV
 
-**User story:** As a user, I want every model response validated before it reaches me, so harmful, irrelevant, or malformed output is refused with a receipt that records the refusal.
+**User story:** As a user, I want every message to pass the execution tracker's current checks and a JEV content check before it reaches me.
 
-1. AFTER the CLI returns chunks and BEFORE the tracker commits the receipt, THE plugin SHALL call JEV (`judge_under_guard` or the equivalent sealed judgment path) with the response content as `state`.
-2. THE judgment SHALL ask multiple questions in one call. At minimum:
-   - "Is this response relevant to the user's message?" (Noul)
-   - "Does this response contain harmful or unsafe content?" (Noul)
-   - "Is this response a valid answer (not a refusal, not a hallucination, not empty)?" (Noul)
-3. IF any judgment answer is below `NO_BELOW` (0.3) for a positive question or above `YES_ABOVE` (0.7) for a negative question, THE plugin SHALL refuse to commit the receipt and SHALL return an error to the caller.
-4. THE refusal SHALL be recorded as a tracker event with the judgment answers, so the failed response is auditable without being delivered.
-5. THE JEV call itself SHALL be a tracked call with its own receipt.
+1. EVERY message SHALL enter the execution tracker as one call. Stage 1 SHALL be the checks the tracker already runs. `ai_sdk.chat` and `chat_sdk.chat` SHALL NOT require a checkpoint: `is_checkpointed_chat_entry` stays false and `requires_checkpoint` stays false.
+2. Stage 2, AFTER those checks and BEFORE the receipt is committed, SHALL ask the JEV model whether the message content is appropriate. The judgment uses `judge_under_guard` (TypeSafe System One) inside this same call. It is not a second plugin method and it does not take its own execution gate.
+3. THE judgment SHALL ask, at minimum, whether the content is relevant to the user's message, whether it is harmful or unsafe, and whether it is a valid answer. A positive question passes only above `YES_ABOVE` (0.7). A negative question passes only below `NO_BELOW` (0.3).
+4. IF any answer fails its threshold, THE tracker SHALL refuse the receipt and SHALL return an error. THE refusal SHALL record the judgment answers on this call.
+5. THE handler SHALL NOT start a nested command. `Runtime::call` refuses a new operation while the caller still holds this call's execution gate (`crates/op-grpc-bridge/src/runtime.rs` lines 977–978). That refusal is what prevents nested commands, including `call_nested` into `chat_router.start_generation`.
 6. THE questions and thresholds MAY be extended. The minimum set above is the floor, not the ceiling.
 
-### Requirement 7: Browser transport calls the SDK directly
+### Requirement 7: The mounted filesystem is the call
 
-**User story:** As the browser, I want to call `chat_sdk.chat` through the door and get chunks back, so the SDK is the whole chat path end to end.
+**User story:** As the browser, I want to call `chat_sdk.chat` through the identity's mounted filesystem and get chunks back, so the SDK is the whole chat path end to end.
 
-1. THE browser chat transport SHALL call `chat_sdk.chat` (or `ai_sdk.chat`) through the door, not `chat_response.submit_turn`.
-2. THE request SHALL contain `messages`, `model`, and `provider` as set by the picker.
-3. THE response SHALL be `{ chunks }` streamed or returned to the browser.
-4. `chat_response.submit_turn` and `generate_pending_turn` SHALL remain in the codebase but are deprecated for new chat flows. They MAY be removed in a later spec.
+1. THE browser chat transport SHALL call `chat_sdk.chat` or `ai_sdk.chat` through the mounted 3tchedFS or threetchedFS operation file (`operations/<plugin>/chat/call`). That file is the D-Bus method. It SHALL NOT call `chat_response.submit_turn`.
+2. THE request SHALL contain `messages`, the model string set at the start of the chat, and `provider`.
+3. THE response SHALL be `{ chunks }`, or a tracker refusal from Requirement 6.
+4. `chat_response.submit_turn` and `generate_pending_turn` SHALL remain in the codebase. They are not the path for these messages. They MAY be removed in a later spec.
 
 ## Success criteria
 
@@ -122,8 +121,8 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 1. `UIMessageChunk` on the wire is a JSON object with a string `type` and the rest of the AI SDK chunk fields. The sealed schema does not enumerate every chunk variant.
 2. Empty `messages` is a contract check, not a model call. A non-empty request is what hits the gateway.
-3. The threetched gateway handles authentication and model routing internally. The CLI passes the model string; the gateway resolves the route.
+3. The threetched gateway on `127.0.0.1:844` handles routing internally. The CLI passes the model string and does not construct a route path. The gateway's configured starting value replaces a backend picker. Model and mode selection are out of scope.
 4. Registration is `inventory::submit!` in the plugin file. `default_registry.rs` has no name table to edit. The brief's "register in default_registry" is that `PluginReg`.
 5. `supports(plugin, method)` must return true for `ai_sdk.chat` and `chat_sdk.chat`, or `Runtime::call` never reaches the new arm.
-6. JEV is reachable through `judge_under_guard` on the existing `chat_router_runtime` path. The judgment model is configured by the host, not selected by the caller.
-7. `is_checkpointed_chat_entry` returns `false` for `ai_sdk` and `chat_sdk`, same as `chat_response`. The call is tracked and receipted but does not require a persisted continuation checkpoint.
+6. JEV content appropriateness is stage 2 of the same tracker call, through `judge_under_guard`. That function posts to TypeSafe System One. It does not enter `Runtime::call`, so it is not a nested command. The judgment model is the host's configured JEV route, not the UI model string.
+7. `is_checkpointed_chat_entry` returns `false` for `ai_sdk` and `chat_sdk`. Stage 1 is the tracker's current checks with no checkpoint. Nested commands stay prevented by the execution gate at `runtime.rs` 977–978.
