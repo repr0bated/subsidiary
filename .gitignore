@@ -19,6 +19,11 @@ ui/node_modules/
 ui/.svelte-kit/
 ui/build/
 
+# sdk binaries (sdk/package.json build)
+sdk/node_modules/
+sdk/dist/
+sdk/*/surface.json
+
 # generated from the backend proto (ui/scripts/gen-door.sh)
 ui/src/lib/door/gen/
 

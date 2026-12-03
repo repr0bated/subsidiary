@@ -1,59 +1,44 @@
-import { describe, expect, it } from 'vitest';
-import { buildSpecFromParts } from '@json-render/svelte';
-import { contentToChunks, doorChatTransport } from './transport';
-import type { Receipt } from '../door/types';
+import { describe, expect, it, vi } from 'vitest';
+import { readUIMessageStream, type UIMessage } from 'ai';
+import { ChatDeliveryUnconfirmed, doorChatTransport } from './transport';
 
-describe('contentToChunks', () => {
-  it('turns a committed canvas into a flat data-spec part that json-render rebuilds', () => {
-    const canvas = {
-      root: 'r',
-      elements: { r: { type: 'Text', props: { text: 'hi', required_capability: 'secret.cap' }, children: [] } }
-    };
-    const chunks = contentToChunks({ kind: 'user_response', message: 'Here you go', message_type: 'success', canvas }, 'm1');
-    const types = chunks.map((c) => c.type);
-    expect(types[0]).toBe('start');
-    expect(types).toContain('data-spec');
-    expect(types[types.length - 1]).toBe('finish');
-    const dataPart = chunks.find((c) => c.type === 'data-spec') as { type: string; data: unknown };
-    const spec = buildSpecFromParts([{ type: 'data-spec', data: dataPart.data } as never], false);
-    expect(spec?.root).toBe('r');
-    expect(JSON.stringify(spec)).not.toContain('required_capability');
+const messages: UIMessage[] = [
+  { id: 'a', role: 'assistant', parts: [{ type: 'text', text: 'First answer' }] },
+  { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Show me' }] }
+];
+const turn = { trigger: 'submit-message' as const, chatId: 'local-chat', messageId: undefined, messages, abortSignal: undefined };
+
+describe('chat through ai_sdk.generateText', () => {
+  it('sends the picked model and the conversation, and shows the judged answer', async () => {
+    const call = vi.fn(async () => ({ success: true, result: { text: 'Here', finishReason: 'stop' } }));
+    const transport = doorChatTransport({ call, model: () => 'glm-5.3-flash' });
+    let answer: UIMessage | undefined;
+    for await (const message of readUIMessageStream({ stream: await transport.sendMessages(turn) })) answer = message;
+    expect(call).toHaveBeenCalledTimes(1);
+    const [plugin, method, args] = call.mock.calls[0] as unknown as [string, string, { model: string; messages: unknown[] }];
+    expect([plugin, method, args.model]).toEqual(['ai_sdk', 'generateText', 'glm-5.3-flash']);
+    expect(args.messages).toMatchObject([
+      { role: 'assistant', content: [{ type: 'text', text: 'First answer' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Show me' }] }
+    ]);
+    expect(answer?.role).toBe('assistant');
+    expect(answer?.parts).toMatchObject([{ type: 'text', text: 'Here' }]);
   });
 
-  it('shows a refusal as text without naming a capability', () => {
-    const chunks = contentToChunks({ kind: 'refusal', reason: 'Not available to you.', category: 'not_allowed' }, 'm2');
-    const text = chunks.filter((c) => c.type === 'text-delta').map((c) => (c as { delta: string }).delta).join('');
-    expect(text).toBe('Not available to you.');
+  it('sends nothing until the picker has set a model', async () => {
+    const call = vi.fn();
+    await expect(doorChatTransport({ call, model: () => undefined }).sendMessages(turn)).rejects.toThrow();
+    expect(call).not.toHaveBeenCalled();
   });
-});
 
-describe('doorChatTransport', () => {
-  it('submits one turn, waits for the commit, then reads it back', async () => {
-    const calls: [string, string, unknown][] = [];
-    const call = async (p: string, m: string, a?: unknown): Promise<Receipt> => {
-      calls.push([p, m, a]);
-      if (m === 'submit_turn') return { result: { response_turn_id: 'rt-1', turn_id: 't-1' } };
-      return { result: { turn: { response_id: 'resp-1', content: { kind: 'user_response', message: 'ok', message_type: 'info' } } } };
-    };
-    let waited = '';
-    const t = doorChatTransport({ call, conversationId: () => 'conv-1', waitForCommit: async (id) => void (waited = id) });
-    const stream = await t.sendMessages({
-      trigger: 'submit-message',
-      chatId: 'conv-1',
-      messageId: undefined,
-      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }],
-      abortSignal: undefined
-    });
-    const reader = stream.getReader();
-    const got: string[] = [];
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      got.push(value.type);
-    }
-    expect(calls.map((c) => c[1])).toEqual(['submit_turn', 'get_turn_response']);
-    expect(calls[0][2]).toEqual({ conversation_id: 'conv-1', message: 'hello', response_mode: 'application' });
-    expect(waited).toBe('rt-1');
-    expect(got).toContain('text-delta');
+  it('shows a refusal, such as a JEV rejection, and never sends the turn again', async () => {
+    const call = vi.fn(async () => ({ success: false, outcome: 'refused', result: { text: 'unjudged' } }));
+    await expect(doorChatTransport({ call, model: () => 'm' }).sendMessages(turn)).rejects.toThrow();
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an unconfirmed reply when the door stops waiting for the call', async () => {
+    const call = vi.fn().mockRejectedValueOnce(new Error('deadline exceeded'));
+    await expect(doorChatTransport({ call, model: () => 'm' }).sendMessages(turn)).rejects.toBeInstanceOf(ChatDeliveryUnconfirmed);
   });
 });
