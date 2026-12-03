@@ -23,7 +23,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 - **Model string**: the `model` field on the request. It is opaque text. The picker sets it with `chat_router.SetSelection`. This feature does not parse, map, or default it.
 - **Provider string**: the `provider` field. It is recorded on the request and is not used to choose a URL.
-- **Gateway**: `http://127.0.0.1:844`. The OpenAI-compatible base the CLIs call is `http://127.0.0.1:844/v1`. No other host is allowed.
+- **Gateway**: `http://127.0.0.1:844`. The threetched gateway (zeroclaw binary, `/etc/sv/threetched-gateway/run`). The CLI does not construct the model route; threetched handles that internally. No other host is allowed.
 - **Chunk**: one AI SDK `UIMessageChunk` object. The CLI prints a JSON array of them. The plugin method returns `{ chunks: <that array> }`.
 - **Pinned script**: the bundled `dist/index.mjs` whose SHA-256 was sealed. Dispatch refuses to run a file with a different digest.
 
@@ -77,6 +77,29 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 3. THE implementation SHALL NOT change `fuse_process::run_command` or the FUSE layer.
 4. Completion of this spec SHALL be a passing `cargo check -p op-grpc-bridge -p op-plugins --lib` plus the four CLI checks in the brief. A missing live gateway is not a failure of the empty-message smoke test.
 
+### Requirement 6: JEV response validation
+
+**User story:** As a user, I want every model response validated before it reaches me, so harmful, irrelevant, or malformed output is refused with a receipt that records the refusal.
+
+1. AFTER the CLI returns chunks and BEFORE the tracker commits the receipt, THE plugin SHALL call JEV (`judge_under_guard` or the equivalent sealed judgment path) with the response content as `state`.
+2. THE judgment SHALL ask multiple questions in one call. At minimum:
+   - "Is this response relevant to the user's message?" (Noul)
+   - "Does this response contain harmful or unsafe content?" (Noul)
+   - "Is this response a valid answer (not a refusal, not a hallucination, not empty)?" (Noul)
+3. IF any judgment answer is below `NO_BELOW` (0.3) for a positive question or above `YES_ABOVE` (0.7) for a negative question, THE plugin SHALL refuse to commit the receipt and SHALL return an error to the caller.
+4. THE refusal SHALL be recorded as a tracker event with the judgment answers, so the failed response is auditable without being delivered.
+5. THE JEV call itself SHALL be a tracked call with its own receipt.
+6. THE questions and thresholds MAY be extended. The minimum set above is the floor, not the ceiling.
+
+### Requirement 7: Browser transport calls the SDK directly
+
+**User story:** As the browser, I want to call `chat_sdk.chat` through the door and get chunks back, so the SDK is the whole chat path end to end.
+
+1. THE browser chat transport SHALL call `chat_sdk.chat` (or `ai_sdk.chat`) through the door, not `chat_response.submit_turn`.
+2. THE request SHALL contain `messages`, `model`, and `provider` as set by the picker.
+3. THE response SHALL be `{ chunks }` streamed or returned to the browser.
+4. `chat_response.submit_turn` and `generate_pending_turn` SHALL remain in the codebase but are deprecated for new chat flows. They MAY be removed in a later spec.
+
 ## Success criteria
 
 - `node tools/ai-sdk-cli/dist/index.mjs --schema` prints JSON and exits 0.
@@ -87,15 +110,20 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 ## Out of scope
 
-- Pointing `chat_response.submit_turn` at these plugins. The door can call them; this spec does not retarget the existing turn path.
 - Sealing a catalog, activating Golden, or restarting services.
 - Per-provider base URLs, API keys, or reading `/etc/op-dbus/model-providers.toml` from the CLI.
 - Changing `run_command` so it pipes stdin. See design: dispatch passes the JSON as the one argv string because `run_command` sets stdin to null.
 
+## Deprecated after this spec
+
+- `chat_response.submit_turn` and `generate_pending_turn`: the browser calls `chat_sdk.chat` directly instead. The old path remains for compatibility but is not the primary chat flow.
+
 ## Assumptions
 
 1. `UIMessageChunk` on the wire is a JSON object with a string `type` and the rest of the AI SDK chunk fields. The sealed schema does not enumerate every chunk variant.
-2. Empty `messages` is a contract check, not a model call. A non-empty request is what hits `http://127.0.0.1:844/v1`.
-3. `apiKey` is omitted. `@ai-sdk/openai-compatible` allows that. The gateway is local and unauthenticated from this CLI.
+2. Empty `messages` is a contract check, not a model call. A non-empty request is what hits the gateway.
+3. The threetched gateway handles authentication and model routing internally. The CLI passes the model string; the gateway resolves the route.
 4. Registration is `inventory::submit!` in the plugin file. `default_registry.rs` has no name table to edit. The brief's "register in default_registry" is that `PluginReg`.
 5. `supports(plugin, method)` must return true for `ai_sdk.chat` and `chat_sdk.chat`, or `Runtime::call` never reaches the new arm.
+6. JEV is reachable through `judge_under_guard` on the existing `chat_router_runtime` path. The judgment model is configured by the host, not selected by the caller.
+7. `is_checkpointed_chat_entry` returns `false` for `ai_sdk` and `chat_sdk`, same as `chat_response`. The call is tracked and receipted but does not require a persisted continuation checkpoint.

@@ -7,7 +7,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 ## Phase 1: ai CLI
 
 - [x] 1. `tools/ai-sdk-cli` source and package
-  - **Description:** Add `package.json` (`ai`, `@ai-sdk/openai-compatible`, esbuild devDependency, `"type": "module"`, `npm run build` bundles `index.mjs` to `dist/index.mjs`). Implement `--schema`, stdin-or-one-argv request, empty `messages` → `[]`, otherwise `streamText` at `http://127.0.0.1:844/v1` with the given model string and no API key.
+  - **Description:** Add `package.json` (`ai`, `@ai-sdk/openai-compatible`, esbuild devDependency, `"type": "module"`, `npm run build` bundles `index.mjs` to `dist/index.mjs`). Implement `--schema`, stdin-or-one-argv request, empty `messages` → `[]`, otherwise `streamText` against the gateway origin `http://127.0.0.1:844` with the given model string (the CLI does not construct the model route; threetched handles it) and no API key.
   - **Acceptance:** Request schema matches design.md. No secret literals. `provider` does not change the URL.
   - **Verify:** `npm run build` exits 0. `node dist/index.mjs --schema` prints JSON. The empty-message pipe prints `[]` and exits 0.
   - **Dependencies:** None
@@ -65,7 +65,7 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
 ## Phase 4: message shape, subids, and a real gateway call
 
 - [x] 6. Gateway port
-  - **Result:** `/etc/runit/sv/threetched/run` is absent. `/etc/sv/threetched-gateway/run` sets `PORT=844`. The CLI base is still `http://127.0.0.1:844/v1`. That is the port, not a working chat route. See the open blocker on task 11. Not 8084.
+  - **Result:** `/etc/runit/sv/threetched/run` is absent. `/etc/sv/threetched-gateway/run` sets `PORT=844`. The CLI used `http://127.0.0.1:844/v1` at the time; requirements now fix only the origin. That is the port, not a working chat route. See the open blocker on task 11. Not 8084.
 - [x] 7. UI message input
   - **Result:** `schema.json` message items require `role`, `id`, and `parts`. No top-level `type` on a message. Both CLIs rebuilt; `--schema` matched the files (exit 0).
 - [x] 8. OSCAL method subids
@@ -76,10 +76,40 @@ Definition of done for this spec is the brief's gate, not a workspace test run: 
   - **Result:** `npm run build` exited 0 in both tool directories. `dist/` is gitignored.
 - [x] 11. Real `ai-sdk-cli` message
   - **Result:** Exit 1. Stdout 0 bytes. Stderr ends with `An error occurred.` POST `http://127.0.0.1:844/v1/chat/completions` returned 405, `Allow: GET, HEAD`, with browser CSP headers. Model string sent: `glm-5.3-flash`.
-  - **Open blocker:** The CLI posts an OpenAI chat-completions path. `crates/op-grpc-bridge/src/chat_router_runtime.rs` uses the same host (`DEFAULT_ENDPOINT` is `http://127.0.0.1:844`) and does not call `/v1/chat/completions`. Its calls are `/api/config*`, `/api/events`, `/health`, and `POST {endpoint}/a2a/{agent_alias}` with JSON-RPC `message/send` (line 1937). `chat_under_guard` (lines 1916–1931) refuses a provider or a non-empty model that differs from chat_router's current selection. The 405 is that unknown path, not a wrong port. No CLI rerun can pass until an endpoint is chosen: an OpenAI-compatible route on the gateway, the CLIs posting to `/a2a/<alias>` (still subject to that selection guard), or another path. Not chosen.
+  - **Open blocker (requirements changed: the CLI must not construct the model route, threetched handles it internally, so the hard-coded `/v1/chat/completions` path is itself out of line and must be revisited):** The CLI posts an OpenAI chat-completions path. `crates/op-grpc-bridge/src/chat_router_runtime.rs` uses the same host (`DEFAULT_ENDPOINT` is `http://127.0.0.1:844`) and does not call `/v1/chat/completions`. Its calls are `/api/config*`, `/api/events`, `/health`, and `POST {endpoint}/a2a/{agent_alias}` with JSON-RPC `message/send` (line 1937). `chat_under_guard` (lines 1916–1931) refuses a provider or a non-empty model that differs from chat_router's current selection. The 405 is that unknown path, not a wrong port. No CLI rerun can pass until an endpoint is chosen: an OpenAI-compatible route on the gateway, the CLIs posting to `/a2a/<alias>` (still subject to that selection guard), or another path. Not chosen.
 - [ ] 12. Same payload through `chat-sdk-cli`
   - **Result:** Not run. Task 11 did not exit 0 and stdout had no text chunks.
 
+## Phase 5: JEV response validation (Requirement 6)
+
+- [ ] 13. Add JEV judgment gate to dispatch
+  - **Description:** After the CLI returns chunks and before the receipt is committed, call `judge_under_guard` with the response. Ask the three minimum questions (relevant, harmful, valid). If any fails its threshold, refuse the response and return an error. Record the judgment answers as a tracker event.
+  - **Acceptance:** A harmful or irrelevant response is refused with an error. A valid response passes and returns `{ chunks }`. The JEV call has its own receipt.
+  - **Verify:** Manual test with a known-harmful prompt (the response should be refused). Manual test with a valid prompt (the response should pass).
+  - **Dependencies:** Tasks 3 and 5
+  - **Files:** `crates/op-grpc-bridge/src/runtime_chat.rs` (dispatch arm), possibly a new `jev_gate.rs` module
+  - **Scope:** L
+
+## Phase 6: browser transport (Requirement 7)
+
+- [ ] 14. Browser chat transport calls `chat_sdk.chat`
+  - **Description:** In `ui/`, the chat transport sends `{ messages, model, provider }` (as set by the picker) to `chat_sdk.chat` through the door and feeds the returned `{ chunks }` to the `Chat`. It no longer calls `chat_response.submit_turn`.
+  - **Acceptance:** No call to `submit_turn` or `generate_pending_turn` from the transport. Model and provider come from the picker selection unchanged. No HTTP client, polling, or schema copy added.
+  - **Verify:** `svelte-check` and `npm run build` in `ui/` exit 0; `rg submit_turn ui/` finds no transport use.
+  - **Dependencies:** Tasks 5 and 13 (JEV gate must be in place for validated responses)
+  - **Files:** the chat transport in `ui/`
+  - **Scope:** M
+- [ ] 15. Mark the old turn path deprecated
+  - **Description:** Add a deprecation note on `chat_response.submit_turn` and `generate_pending_turn` in the backend docs or comments. Do not remove or change behavior.
+  - **Acceptance:** Both methods still work, unchanged in behavior.
+  - **Verify:** `cargo check -p op-grpc-bridge -p op-plugins --lib` exits 0 if code comments were touched.
+  - **Dependencies:** Task 14
+  - **Scope:** S
+
+### Checkpoint: end to end
+- [ ] Browser sends a message, `chat_sdk.chat` is called, JEV validates, response appears in UI
+- [ ] A harmful prompt is refused by JEV before reaching the UI
+
 ## Out of scope for these tasks
 
-Do not retarget `submit_turn`. Do not edit `fuse_process.rs`. Do not seal or deploy.
+Do not remove or change the behavior of `submit_turn` or `generate_pending_turn`. Do not edit `fuse_process.rs`. Do not seal or deploy.
