@@ -155,7 +155,7 @@ The CLI points its provider at `GATEWAY_ORIGIN` only and does not choose a route
 }
 ```
 
-A message item is the AI SDK UI message: `role`, `id`, and `parts`. It has no top-level `type`. `type` is required on each part and on each output chunk. That field is the SDK part kind (`text`, `tool-<name>`, and the rest). It is not a Rust enum tag on the message. `crates/ai-sdk` `UIMessage` serializes the same way (`id`, `role`, `parts`; `type` only when a part is written out) and is not on this path. `op-chat`'s `user_message` is deprecated here. Chat stays the SDK JSON. The only Rust on this path is the execution tracker. Extra fields on a message or a part are allowed. Output chunk items stay open because the AI SDK union gains variants without a plugin reseal. `type` is the only required field on a chunk.
+There is one message item: `{ role, id, parts }`, no top-level `type`. The JSON above is that item, and it is the same `messages.items` object in both `schema.json` files. The FUSE request, the chat CLI webhook, and JEV `messages` pass that array through. They do not build a new message from extracted text. `type` on a part, and `type` on a chunk, are not a second message shape. `user_message` is deprecated. This path has no Rust message type. The only Rust is the execution tracker. Extra fields on a message or a part are allowed. Output chunk items stay open because the AI SDK union gains variants without a plugin reseal. `type` is the only required field on a chunk.
 
 ## Rust plugins
 
@@ -218,7 +218,7 @@ Same SDK JSON the chat already uses. No `user_message`.
 }
 ```
 
-`messages` is the request array (`role`, `id`, `parts`, no top-level `type`). `chunks` is the CLI array. `receipts` is the tool receipts already on this call. An empty `receipts` array means the turn named no tool. The tool and fact questions cannot be answered without `receipts`.
+`messages` is the request array, the same `{ role, id, parts }` item as `schema.json`. It is not rewritten. `chunks` is the CLI array. `receipts` is the tool receipts already on this call. An empty `receipts` array means the turn named no tool. The tool and fact questions cannot be answered without `receipts`.
 
 ### Questions
 

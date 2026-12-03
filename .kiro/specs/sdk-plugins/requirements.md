@@ -37,7 +37,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 1. THE `ai_sdk` plugin SHALL expose exactly one method, `chat`.
 2. THE `chat_sdk` plugin SHALL expose exactly one method, `chat`.
-3. WHEN `chat` is called, THE input SHALL be a JSON object `{ messages, model, provider }` where `messages` is an array of AI SDK UI messages. Each message has `role` (string), `id` (string), and `parts` (array). A message item SHALL NOT have a top-level `type`. `type` is required on each part and on each output chunk. That is the SDK wire field, not a Rust enum tag on the message. `model` and `provider` are strings. `model` is the string the UI sent. THE path SHALL NOT read or write `user_message`. That field is deprecated. Chat on this path is the SDK message only. The only Rust is the execution tracker.
+3. WHEN `chat` is called, THE input SHALL be a JSON object `{ messages, model, provider }`. There is one message item: `{ role, id, parts }`, with no top-level `type`. `type` is required on each part. `tools/ai-sdk-cli/schema.json` and `tools/chat-sdk-cli/schema.json` SHALL contain that same `messages.items` object. The FUSE request, the chat CLI webhook body, and JEV `messages` SHALL pass that array through unchanged. A rewritten message, including one built from extracted text, is a second shape and SHALL NOT be used. `model` and `provider` are strings. `model` is the string the UI sent. THE path SHALL NOT read or write `user_message`. The only Rust is the execution tracker.
 4. WHEN `chat` succeeds, THE result SHALL be `{ chunks }` where `chunks` is the JSON array the CLI printed.
 5. THE plugins SHALL NOT expose a second method, a config method, or a method that reads `/etc/op-dbus/secrets`.
 
