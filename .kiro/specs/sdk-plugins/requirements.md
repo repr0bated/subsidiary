@@ -35,7 +35,7 @@ Build order: `ai-sdk-cli` → `ai-sdk-plugin`, and `chat-sdk-cli` → `chat-sdk-
 
 1. THE `ai_sdk` plugin SHALL expose exactly one method, `chat`.
 2. THE `chat_sdk` plugin SHALL expose exactly one method, `chat`.
-3. WHEN `chat` is called, THE input SHALL be a JSON object `{ messages, model, provider }` where `messages` is an array of `UIMessageChunk` objects, and `model` and `provider` are strings.
+3. WHEN `chat` is called, THE input SHALL be a JSON object `{ messages, model, provider }` where `messages` is an array of UI messages. Each message has `role` (string), `id` (string), and `parts` (array of objects with `type` and optional `text`). A message item has no top-level `type`. `model` and `provider` are strings. `model` is the string the UI sent.
 4. WHEN `chat` succeeds, THE result SHALL be `{ chunks }` where `chunks` is the JSON array the CLI printed.
 5. THE plugins SHALL NOT expose a second method, a config method, or a method that reads `/etc/op-dbus/secrets`.
 

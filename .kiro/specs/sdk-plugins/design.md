@@ -87,9 +87,24 @@ const GATEWAY_BASE = `${GATEWAY_ORIGIN}/v1`;
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["type"],
-              "properties": { "type": { "type": "string" } },
-              "additionalProperties": true
+              "additionalProperties": true,
+              "required": ["role", "id", "parts"],
+              "properties": {
+                "role": { "type": "string" },
+                "id": { "type": "string" },
+                "parts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "required": ["type"],
+                    "properties": {
+                      "type": { "type": "string" },
+                      "text": { "type": ["string", "null"] }
+                    }
+                  }
+                }
+              }
             }
           },
           "model": { "type": "string", "minLength": 1 },
@@ -117,7 +132,7 @@ const GATEWAY_BASE = `${GATEWAY_ORIGIN}/v1`;
 }
 ```
 
-Chunk items stay open because the AI SDK union gains variants without a plugin reseal. `type` is the only required field.
+A message item is the UI message the browser sends: `role`, `id`, and `parts`. It has no top-level `type`. Each part requires `type` and may include `text` as a string or null. Extra fields are allowed. Output chunk items stay open because the AI SDK union gains variants without a plugin reseal. `type` is the only required field on a chunk.
 
 ## Rust plugins
 
