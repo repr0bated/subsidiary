@@ -141,7 +141,11 @@ Env:
 
 Capture resolves the path once. Dispatch uses the sealed path, then checks the digest. An env override after seal does not retarget a running sealed plugin. The override exists so capture and a developer smoke can point at a built file. If the sealed path and the env path differ at dispatch, dispatch refuses. That is the same rule as threetched's "runtime paths changed since seal".
 
-`cargo check` loads every plugin schema from the bridge build script. That script runs in the golden build chroot, which has no Node, and these plugins are not sealed yet. `schema()` therefore uses this declared `chat` contract when capture has not run and the sealed blob is absent. It is the same JSON `--schema` prints. `opblob` still calls `prepare_schema_capture` and refuses to seal if `/usr/local/lib/node-v22.23.5/bin/node` is absent. Dispatch never uses the declared fallback: it reads the sealed descriptor and re-checks the script digest.
+The method contract has one source: `tools/ai-sdk-cli/schema.json` and `tools/chat-sdk-cli/schema.json`. Each CLI imports its file. Rust `include_str!`s the same file. `--schema` must print that contract or capture fails.
+
+`op-grpc-bridge/build.rs` calls `prepare_build_contract()` before it loads plugin schemas. That fills the slot from `schema.json`. It does not execute Node and it does not read `/dev/shm`. `schema()` with an empty slot still panics unless a sealed blob exists, same as threetched.
+
+`opblob seal-plugins` still tries the real capture. If Node or `dist/index.mjs` is absent, it skips that plugin and continues. If both are present and `--schema` does not match `schema.json`, the seal aborts. The golden build chroot has neither Node nor the bundle (`dist/` is gitignored and the build uses `git archive`), and nothing stages them the way `capture_pair` stages threetched. These plugins are therefore not in a Golden catalog until that staging exists. Do not edit `golden.sh` for it.
 
 Capability ids follow the threetched policy hash so they stay unique without a hand-maintained table:
 
