@@ -24,7 +24,7 @@ The identity system underneath is my earlier work, 3tched, listed in `PREEXISTIN
 ## How Kiro was used
 
 ### Specs (spec-driven development)
-Eight specs in `.kiro/specs`. The ones that drove this build are `service-contract`, `receipt-anchoring` and `chat-canvas-ui`, written requirements-first in EARS form, then turned into a design and tasks.
+Ten specs in `.kiro/specs` (corrected 2026-12-03, was eight). The ones that drove this build are `service-contract`, `receipt-anchoring` and `chat-canvas-ui`, written requirements-first in EARS form, then turned into a design and tasks.
 - **Requirements turned into tests directly.** Every revert and transition in the hire contract requirements is a Foundry test, and the UI design states six correctness properties that run as property-based tests.
 - **Specs record decisions as they change.** For example, ungranted operations were first hidden and then, by the owner's decision, shown as "present but not runnable". The spec, the design property and the tests changed together.
 - **Specs reference other repos instead of copying them.** The UI spec maps each of the 34 requirements in the older backend spec to where it lands now, and copies none of them.
@@ -80,6 +80,15 @@ fast-check properties in the UI, 20 to 300 runs each (corrected 2026-11-26, was 
 - re-hydration leaves nothing stale;
 - inputs never write into feed data.
 
+### Several harnesses, one record (added 2026-12-03)
+The last week was a long debugging session on one problem: chat messages got no reply. It was split across tools on purpose, and the split is part of how Kiro was used.
+- **Kiro IDE for planning and review.** Design decisions, diagnosis and review of other agents' output stayed here. Examples: reading live data through the identity's own mount to find that the model list failed on `limit: 500` (door arguments are protobuf Values, so the number arrived as `500.0`), and reading the bridge log to find the failing operation.
+- **A workflow for a bounded job.** One Kiro workflow (`investigate-sdk-plugin-brief`) wrote the implementation brief at `docs/briefs/sdk-plugins.md`, so the brief was written by a worker agent and not in the planning chat.
+- **A second harness for implementation.** The brief was run in `omp` (Oh My Pi, model `cursor/grok-4.7`) in a terminal beside Kiro. Its first step was to load the Kiro `spec-driven-development` and `planning-and-task-breakdown` skills and write the spec at `.kiro/specs/sdk-plugins/` (requirements, design, tasks) before any code. The `.kiro/` steering and the backend `AGENTS.md` still applied to it.
+- **An advisor model reviewing the worker.** In that session a second model (Claude Opus 5.5) reviewed each turn. It caught a stub that had been shipped without saying so, a command-line tool that exited 0 after a failed model call, a dropped message text, and a wrong assumption about the gateway endpoint. Each is recorded in `tasks.md` and in the shared handoff.
+- **A shared handoff file.** Every agent that touches the backend claims a row in `HANDOFF.md` before changing anything and records commands, exit codes and what was not verified. The rows from this week say "not sealed" and "not deployed" where that is the truth.
+- **Where the work landed.** The picker fix and the integer-argument fix are live (release 405). The SDK plugins have a spec, Rust plugins and command-line tools that build and pass smoke tests. They are not sealed or deployed, and the model call path is being reworked to go through the mount.
+
 ### MCP and powers
 Not used yet. 3tched exposes its 669 cognitive tools to external clients through its own MCP door (`/mcp/loader`, five meta-tools). Connecting Kiro to it is planned, not done. Say so plainly, or leave it out.
 
@@ -90,6 +99,7 @@ See `docs/PLAN.md`, "Video: under 3:00". One business, one deal. Problem, then t
 - The persisted receipt chain in 3tched hashes events with Keccak-256 (since 2026-11-25). Events recorded before the switch keep their MD5 hashes, so receipts for those older events are not collision-resistant against whoever runs the host.
 - The live UI needs the 3tched build that seals `fuse.get_catalog`, and the browser identity bootstrap.
 - Rendered views cannot call backend methods yet: the sealed catalog declares only local state actions.
+- Chat replies (status 2026-12-03): the chat path does not return a reply yet. Every generation attempt ended in an HTTP 400 from the model provider. The AI SDK and Chat SDK plugins that replace that path are built as source but not sealed or deployed. Update this line before submitting.
 
 ## Checklist
 See `docs/PLAN.md`, "Submission checklist".

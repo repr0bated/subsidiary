@@ -93,6 +93,7 @@ npx vite preview         # then open /preview for a labelled sample of the look
 
 - 3tched (pre-existing) is the identity, its sealed schemas, grants, execution tracker and receipt chain. The identity is the container: it sees what it is granted as files in its own mount and acts by writing call files.
 - The UI is served by the 3tched door. It renders only what the catalog contains; operations the user is not granted are shown as present but not runnable, and capabilities are never shown.
+- The backend changes made during the hackathon are on the `hackathon/kiroween` branch of the 3tched backend and are listed in [PREEXISTING.md](PREEXISTING.md).
 - The contracts are the new public layer: the hire, the anchored proof of delivery, and the warranty, all as hashes. Terms and deliverables stay off-chain.
 
 ## Status and known limits
