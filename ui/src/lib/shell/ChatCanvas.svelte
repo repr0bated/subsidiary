@@ -1,6 +1,6 @@
 <script lang="ts">
   // The page, laid out by the skeleton in chat_router's sealed "Shell" ui_surface (built-in copy
-  // until the reseal ships it). A pink top bar holds the model and chat-mode picker as a pull-down
+  // until the reseal ships it). A blue top bar holds the model and chat-mode picker as a pull-down
   // drawer. The canvas is a centred column on a Ben-Day page and scrolls under everything. The
   // chatbot floats over the canvas in the bottom-right corner (minimize, normal, maximize), so the
   // canvas stays visible behind it. The nav row is pinned to the bottom. The canvas and the nav
