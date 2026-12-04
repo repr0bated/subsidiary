@@ -1,9 +1,11 @@
 <script lang="ts">
-  // The chat, as the AI SDK Chat class over the mounted ai_sdk.generateText method. Views travel
-  // as data-spec parts and are handed to the canvas; text shows in speech balloons.
+  // The chat, as the AI SDK Chat class over this container's door: POST /api/chat answers with the
+  // AI SDK UI message stream (SSE) from the container's own 127.0.0.1 door, one sealed
+  // ai_sdk.generateText call through its mount. Views travel as data-spec parts and are handed to
+  // the canvas; text shows in speech balloons.
   import { Chat } from '@ai-sdk/svelte';
+  import { DefaultChatTransport, convertToModelMessages } from 'ai';
   import { buildSpecFromParts, getTextFromParts, type Spec } from '@json-render/svelte';
-  import { ChatDeliveryUnconfirmed, doorChatTransport } from '../chat/transport';
   import type { Session } from './session';
 
   let { session, onview, incoming = null }: { session: Session; onview: (spec: Spec) => void; incoming?: { id: number; text: string } | null } = $props();
@@ -11,7 +13,17 @@
 
   // svelte-ignore state_referenced_locally
   const chat = new Chat({
-    transport: doorChatTransport({ call: (p, m, a) => session.call(p, m, a), model: () => session.model })
+    transport: new DefaultChatTransport({
+      api: '/api/chat',
+      credentials: 'omit',
+      // The door forwards the body as generateText's own arguments: the model string the picker
+      // set and the conversation as the SDK's model messages.
+      prepareSendMessagesRequest: async ({ messages }) => {
+        const model = session.model;
+        if (!model) throw new Error('No model is selected for this chat.');
+        return { body: { model, messages: await convertToModelMessages(messages) } };
+      }
+    })
   });
   let text = $state('');
 
@@ -48,9 +60,7 @@
   </ol>
   {#if chat.status === 'submitted' || chat.status === 'streaming'}<p class="display busy" role="status">On it!</p>{/if}
   {#if chat.error}
-    <p class="err" role="alert">
-      {chat.error instanceof ChatDeliveryUnconfirmed ? chat.error.message : 'The chat request failed.'}
-    </p>
+    <p class="err" role="alert">{chat.error.message || 'The chat request failed.'}</p>
   {/if}
   <form onsubmit={(e) => { e.preventDefault(); send(); }}>
     <textarea bind:value={text} rows="1" aria-label="Message" placeholder="Type your question…"
