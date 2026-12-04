@@ -10,19 +10,21 @@
 
   let { session, onview, incoming = null }: { session: Session; onview: (spec: Spec) => void; incoming?: { id: number; text: string } | null } = $props();
   let lastIncoming = 0;
+  /** The model string sent before the picker has read this container's ZeroClaw binding. */
+  const AGENT_ROUTE = 'zeroclaw-agent';
 
   // svelte-ignore state_referenced_locally
   const chat = new Chat({
     transport: new DefaultChatTransport({
       api: '/api/chat',
       credentials: 'omit',
-      // The door forwards the body as generateText's own arguments: the model string the picker
-      // set and the conversation as the SDK's model messages.
-      prepareSendMessagesRequest: async ({ messages }) => {
-        const model = session.model;
-        if (!model) throw new Error('No model is selected for this chat.');
-        return { body: { model, messages: await convertToModelMessages(messages) } };
-      }
+      // The door forwards the body as generateText's own arguments: a model string and the
+      // conversation as the SDK's model messages. The bridge answers every model request on this
+      // container's own ZeroClaw agent, so the string only names the model; the picker's binding
+      // decides it. Until the picker has read one, the string says that.
+      prepareSendMessagesRequest: async ({ messages }) => ({
+        body: { model: session.model ?? AGENT_ROUTE, messages: await convertToModelMessages(messages) }
+      })
     })
   });
   let text = $state('');
