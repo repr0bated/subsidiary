@@ -1,14 +1,18 @@
 <script lang="ts">
-  // The chat, as the AI SDK Chat class over this container's door: POST /api/chat answers with the
-  // AI SDK UI message stream (SSE) from the container's own 127.0.0.1 door, one sealed
-  // ai_sdk.generateText call through its mount. Views travel as data-spec parts and are handed to
-  // the canvas; text shows in speech balloons.
+  // The chat, as the AI SDK Chat class over this container's door: POST /api/chat answers with one
+  // ordered UI render stream (SSE) from the container's own 127.0.0.1 door, one sealed
+  // ai_sdk.generateText call through its mount, read while it runs. Prose shows in speech
+  // balloons as it streams; canvas patches (data-spec) go to the canvas as they land; committed
+  // SHM plugin state (data-state) feeds the canvas's /plugins tree; JEV's verdict closes the turn,
+  // and a data-replace stands for the whole rendered turn (see render-stream.ts).
   import { Chat } from '@ai-sdk/svelte';
   import { DefaultChatTransport, convertToModelMessages } from 'ai';
   import { buildSpecFromParts, getTextFromParts, type Spec } from '@json-render/svelte';
   import type { Session } from './session';
+  import { shownParts, stateFrame, turnStatus, type TurnStatus } from './render-stream';
 
-  let { session, onview, incoming = null }: { session: Session; onview: (spec: Spec) => void; incoming?: { id: number; text: string } | null } = $props();
+  let { session, onview, incoming = null }: { session: Session; onview: (spec: Spec | null) => void; incoming?: { id: number; text: string } | null } = $props();
+  let status = $state<TurnStatus | null>(null);
   let lastIncoming = 0;
   /** The model string sent before the picker has read this container's ZeroClaw binding. */
   const AGENT_ROUTE = 'zeroclaw-agent';
@@ -25,15 +29,32 @@
       prepareSendMessagesRequest: async ({ messages }) => ({
         body: { model: session.model ?? AGENT_ROUTE, messages: await convertToModelMessages(messages) }
       })
-    })
+    }),
+    onData: (part) => {
+      if (part.type === 'data-state') {
+        const frame = stateFrame(part.data);
+        if (frame) session.applyFrame(frame);
+      } else if (part.type === 'data-turn') {
+        status = turnStatus(part.data) ?? status;
+      }
+    },
+    // The receipt stands: keep only the rendered turn that stands in the history the next
+    // turn sends back to the model.
+    onFinish: ({ message }) => {
+      if (!message.parts.some((p) => p.type === 'data-replace')) return;
+      chat.messages = chat.messages.map((m) => (m.id === message.id ? { ...m, parts: shownParts(m.parts) } : m));
+    }
   });
   let text = $state('');
 
   $effect(() => {
     const last = chat.messages.at(-1);
     if (last?.role === 'assistant') {
-      const spec = buildSpecFromParts(last.parts as never);
+      const parts = shownParts(last.parts);
+      const spec = buildSpecFromParts(parts as never);
+      // A replaced turn with no canvas clears what streamed onto it.
       if (spec) onview(spec);
+      else if (parts !== last.parts && last.parts.some((p) => p.type === 'data-replace')) onview(null);
     }
   });
 
@@ -56,11 +77,11 @@
   <ol class="msgs" role="log" aria-live="polite" aria-label="Conversation">
     {#each chat.messages as m (m.id)}
       <li class={m.role}>
-        <p class="bubble">{getTextFromParts(m.parts as never)}</p>
+        <p class="bubble">{getTextFromParts(shownParts(m.parts) as never)}</p>
       </li>
     {/each}
   </ol>
-  {#if chat.status === 'submitted' || chat.status === 'streaming'}<p class="display busy" role="status">On it!</p>{/if}
+  {#if chat.status === 'submitted' || chat.status === 'streaming'}<p class="display busy" role="status">{status === 'judging' ? 'Checking it…' : 'On it!'}</p>{/if}
   {#if chat.error}
     <p class="err" role="alert">{chat.error.message || 'The chat request failed.'}</p>
   {/if}

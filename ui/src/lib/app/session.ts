@@ -83,6 +83,12 @@ export class Session {
     return this.reducer.state;
   }
 
+  /** A state frame that arrived on a chat turn's render stream; same reducer, same order rule. */
+  applyFrame(f: Frame): void {
+    const s = this.reducer.apply(f);
+    for (const l of this.listeners) l(s);
+  }
+
   onFeeds(fn: (s: FeedState) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);

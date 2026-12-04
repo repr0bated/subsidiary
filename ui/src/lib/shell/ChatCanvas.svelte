@@ -12,9 +12,19 @@
   import ModelModePicker from './ModelModePicker.svelte';
   import { builtInSkeleton, skeletonFrom, splitSpec, type Skeleton, type Slot } from './skeleton';
   import type { Session } from '../app/session';
+  import { toStateTree } from '../state/reducer';
   import type { Spec } from '@json-render/svelte';
   let { session = null }: { session?: Session | null } = $props();
   let spec = $state<Spec | null>(null);
+  // Plugin state for the canvas's read-only /plugins tree: the feed, plus frames a chat turn's
+  // render stream carries.
+  let feeds = $state<Record<string, unknown>>({});
+  $effect(() => {
+    const s = session;
+    if (!s) return;
+    feeds = toStateTree(s.feeds);
+    return s.onFeeds((state) => (feeds = toStateTree(state)));
+  });
   let skeleton = $state<Skeleton>(builtInSkeleton);
   let navHeight = $state(0);
   let topHeight = $state(0);
@@ -56,7 +66,7 @@
   </div>
   <main class="canvas" aria-label="Canvas">
     <div class="column">
-      <Canvas spec={views.canvas} {components} />
+      <Canvas spec={views.canvas} {components} {feeds} />
     </div>
   </main>
   {#if chat}
